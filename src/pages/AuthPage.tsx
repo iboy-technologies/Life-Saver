@@ -27,7 +27,7 @@ export function AuthPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const { signIn, signUp, profile } = useAuth();
+  const { user, signIn, signUp, completeProfile, profile, profileError, loading } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -63,7 +63,19 @@ export function AuthPage() {
 
     setSubmitting(true);
     try {
-      if (mode === 'signin') {
+      if (user && !profile) {
+        const res = await completeProfile({
+          role,
+          fullName,
+          phone,
+          countryCode,
+          city,
+          hospitalName,
+          licenseNumber,
+          address,
+        });
+        if (res.error) setError(res.error);
+      } else if (mode === 'signin') {
         const res = await signIn(email, password);
         if (res.error) setError(res.error);
       } else {
@@ -91,36 +103,55 @@ export function AuthPage() {
     }
   };
 
+  if (loading) {
+    return <p className="text-center text-sm text-slate-500 py-8">Loading account...</p>;
+  }
+
+  const needsProfileCompletion = Boolean(user && !profile);
+
   return (
     <div className="max-w-md mx-auto bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
-      <div className="flex rounded-xl bg-slate-100 p-1">
-        <button
-          type="button"
-          onClick={() => setMode('signin')}
-          className={`flex-1 py-2 text-sm font-medium rounded-lg transition ${
-            mode === 'signin' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600'
-          }`}
-        >
-          Sign In
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('signup')}
-          className={`flex-1 py-2 text-sm font-medium rounded-lg transition ${
-            mode === 'signup' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600'
-          }`}
-        >
-          Create Account
-        </button>
-      </div>
+      {needsProfileCompletion ? (
+        <div className="space-y-1">
+          <h1 className="text-lg font-bold text-slate-900">Complete Your Profile</h1>
+          <p className="text-xs text-slate-600">
+            Signed in as <span className="font-medium">{user?.email}</span>. Finish setting up your role and location.
+          </p>
+        </div>
+      ) : (
+        <div className="flex rounded-xl bg-slate-100 p-1">
+          <button
+            type="button"
+            onClick={() => setMode('signin')}
+            className={`flex-1 py-2 text-sm font-medium rounded-lg transition ${
+              mode === 'signin' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600'
+            }`}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('signup')}
+            className={`flex-1 py-2 text-sm font-medium rounded-lg transition ${
+              mode === 'signup' ? 'bg-white shadow-sm text-slate-900' : 'text-slate-600'
+            }`}
+          >
+            Create Account
+          </button>
+        </div>
+      )}
 
-      {error && <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-800">{error}</div>}
+      {(error || profileError) && (
+        <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-800">
+          {error || profileError}
+        </div>
+      )}
       {notice && (
         <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800">{notice}</div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        {mode === 'signup' && (
+        {(mode === 'signup' || needsProfileCompletion) && (
           <>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">Account Type</label>
@@ -223,37 +254,47 @@ export function AuthPage() {
           </>
         )}
 
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-brand-600 focus:outline-none"
-            placeholder="you@example.com"
-          />
-        </div>
+        {!needsProfileCompletion && (
+          <>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-brand-600 focus:outline-none"
+                placeholder="you@example.com"
+              />
+            </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">Password</label>
-          <input
-            type="password"
-            required
-            minLength={6}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-brand-600 focus:outline-none"
-            placeholder="••••••••"
-          />
-        </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Password</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-brand-600 focus:outline-none"
+                placeholder="••••••••"
+              />
+            </div>
+          </>
+        )}
 
         <button
           type="submit"
           disabled={submitting}
           className="w-full rounded-xl bg-brand-700 py-3 text-sm font-semibold text-white hover:bg-brand-800 disabled:opacity-50 transition"
         >
-          {submitting ? 'Please wait...' : mode === 'signin' ? 'Sign In' : 'Create Account'}
+          {submitting
+            ? 'Please wait...'
+            : needsProfileCompletion
+              ? 'Save Profile'
+              : mode === 'signin'
+                ? 'Sign In'
+                : 'Create Account'}
         </button>
       </form>
     </div>

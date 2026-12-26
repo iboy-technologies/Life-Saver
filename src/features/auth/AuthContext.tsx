@@ -22,7 +22,9 @@ interface AuthContextValue {
   profile: Profile | null;
   hospital: Hospital | null;
   loading: boolean;
+  profileError: string | null;
   refreshProfile: () => Promise<void>;
+  completeProfile: (payload: Omit<SignUpPayload, 'email' | 'password'>) => Promise<{ error: string | null }>;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (payload: SignUpPayload) => Promise<{ error: string | null; needsEmailConfirm?: boolean }>;
   signOut: () => Promise<void>;
@@ -36,19 +38,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [hospital, setHospital] = useState<Hospital | null>(null);
   const [loading, setLoading] = useState(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
 
   const loadProfileData = async (uid: string, authUser?: User | null) => {
-    let { data: profileData } = await supabase
+    setProfileError(null);
+    const { data: existingProfile, error: fetchError } = await supabase
       .from('profiles')
       .select('*')
       .eq('id', uid)
       .maybeSingle();
 
+    if (fetchError) {
+      setProfileError(fetchError.message);
+      return;
+    }
+
+    let profileData = existingProfile;
+
     // Complete profile/hospital creation on first sign-in after email confirmation
     if (!profileData && authUser?.user_metadata?.role) {
       const meta = authUser.user_metadata;
       const role = meta.role as Exclude<UserRole, 'admin'>;
-      const { data: insertedProfile } = await supabase
+      const { data: insertedProfile, error: insertError } = await supabase
         .from('profiles')
         .insert({
           id: uid,
@@ -57,23 +68,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           email: authUser.email || '',
           phone: meta.phone || null,
           country_code: meta.country_code || 'NG',
-          city: meta.city || '',
+          city: meta.city || 'Unspecified',
         })
         .select('*')
         .maybeSingle();
 
-      profileData = insertedProfile;
-
-      if (role === 'hospital' && insertedProfile) {
-        await supabase.from('hospitals').insert({
-          owner_id: uid,
-          name: meta.hospital_name || meta.full_name || 'Hospital',
-          license_number: meta.license_number || 'PENDING-LICENSE',
-          country_code: meta.country_code || 'NG',
-          city: meta.city || '',
-          address: meta.address || meta.city || '',
-          verification_status: 'pending',
-        });
+      if (insertError) {
+        setProfileError(insertError.message);
+      } else {
+        profileData = insertedProfile;
+        if (role === 'hospital' && insertedProfile) {
+          const { error: hospInsertError } = await supabase.from('hospitals').insert({
+            owner_id: uid,
+            name: meta.hospital_name || meta.full_name || 'Hospital',
+            license_number: meta.license_number || 'PENDING-LICENSE',
+            country_code: meta.country_code || 'NG',
+            city: meta.city || 'Unspecified',
+            address: meta.address || meta.city || 'Unspecified',
+            verification_status: 'pending',
+          });
+          if (hospInsertError) setProfileError(hospInsertError.message);
+        }
       }
     }
 
@@ -89,6 +104,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } else {
       setHospital(null);
     }
+  };
+
+  const completeProfile = async (payload: Omit<SignUpPayload, 'email' | 'password'>) => {
+    if (!user) return { error: 'Not signed in.' };
+    const { error: insertError } = await supabase.from('profiles').insert({
+      id: user.id,
+      role: payload.role,
+      full_name: payload.fullName,
+      email: user.email || '',
+      phone: payload.phone || null,
+      country_code: payload.countryCode,
+      city: payload.city,
+    });
+    if (insertError) return { error: insertError.message };
+
+    if (payload.role === 'hospital') {
+      const { error: hospError } = await supabase.from('hospitals').insert({
+        owner_id: user.id,
+        name: payload.hospitalName || payload.fullName,
+        license_number: payload.licenseNumber || 'PENDING-LICENSE',
+        country_code: payload.countryCode,
+        city: payload.city,
+        address: payload.address || payload.city,
+        verification_status: 'pending',
+      });
+      if (hospError) return { error: hospError.message };
+    }
+
+    await loadProfileData(user.id, user);
+    return { error: null };
   };
 
   const refreshProfile = async () => {
@@ -205,7 +250,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profile,
         hospital,
         loading,
+        profileError,
         refreshProfile,
+        completeProfile,
         signIn,
         signUp,
         signOut,

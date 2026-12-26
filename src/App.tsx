@@ -13,8 +13,8 @@ import type { UserRole } from './types/database';
 function RoleRoute({ role, children }: { role: UserRole; children: React.ReactNode }) {
   const { user, profile, loading } = useAuth();
   if (loading) return <p className="text-sm text-slate-500">Loading...</p>;
-  if (!user) return <Navigate to="/auth" replace />;
-  if (profile && profile.role !== role) return <Navigate to={`/${profile.role}`} replace />;
+  if (!user || !profile) return <Navigate to="/auth" replace />;
+  if (profile.role !== role) return <Navigate to={`/${profile.role}`} replace />;
   return <>{children}</>;
 }
 
