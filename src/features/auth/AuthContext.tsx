@@ -37,12 +37,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [hospital, setHospital] = useState<Hospital | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const loadProfileData = async (uid: string) => {
-    const { data: profileData } = await supabase
+  const loadProfileData = async (uid: string, authUser?: User | null) => {
+    let { data: profileData } = await supabase
       .from('profiles')
       .select('*')
       .eq('id', uid)
       .maybeSingle();
+
+    // Complete profile/hospital creation on first sign-in after email confirmation
+    if (!profileData && authUser?.user_metadata?.role) {
+      const meta = authUser.user_metadata;
+      const role = meta.role as Exclude<UserRole, 'admin'>;
+      const { data: insertedProfile } = await supabase
+        .from('profiles')
+        .insert({
+          id: uid,
+          role,
+          full_name: meta.full_name || authUser.email || 'User',
+          email: authUser.email || '',
+          phone: meta.phone || null,
+          country_code: meta.country_code || 'NG',
+          city: meta.city || '',
+        })
+        .select('*')
+        .maybeSingle();
+
+      profileData = insertedProfile;
+
+      if (role === 'hospital' && insertedProfile) {
+        await supabase.from('hospitals').insert({
+          owner_id: uid,
+          name: meta.hospital_name || meta.full_name || 'Hospital',
+          license_number: meta.license_number || 'PENDING-LICENSE',
+          country_code: meta.country_code || 'NG',
+          city: meta.city || '',
+          address: meta.address || meta.city || '',
+          verification_status: 'pending',
+        });
+      }
+    }
 
     setProfile(profileData as Profile | null);
 
@@ -60,7 +93,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshProfile = async () => {
     if (user) {
-      await loadProfileData(user.id);
+      await loadProfileData(user.id, user);
     }
   };
 
@@ -74,7 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(data.session);
       setUser(data.session?.user ?? null);
       if (data.session?.user) {
-        loadProfileData(data.session.user.id).finally(() => setLoading(false));
+        loadProfileData(data.session.user.id, data.session.user).finally(() => setLoading(false));
       } else {
         setLoading(false);
       }
@@ -84,7 +117,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       if (nextSession?.user) {
-        loadProfileData(nextSession.user.id);
+        loadProfileData(nextSession.user.id, nextSession.user);
       } else {
         setProfile(null);
         setHospital(null);
@@ -102,13 +135,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signUp = async (payload: SignUpPayload) => {
+    const redirectTo = `${window.location.origin}${import.meta.env.BASE_URL}`;
     const { data, error } = await supabase.auth.signUp({
       email: payload.email,
       password: payload.password,
       options: {
+        emailRedirectTo: redirectTo,
         data: {
           role: payload.role,
           full_name: payload.fullName,
+          phone: payload.phone || null,
+          country_code: payload.countryCode,
+          city: payload.city,
+          hospital_name: payload.hospitalName || null,
+          license_number: payload.licenseNumber || null,
+          address: payload.address || null,
         },
       },
     });
