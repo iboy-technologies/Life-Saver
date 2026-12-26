@@ -91,4 +91,13 @@ export const FALLBACK_COUNTRIES: SupportedCountry[] = [
     allows_deceased_donation: true,
     notes: 'Accredited transplant facilities',
   },
+  {
+    code: 'UG',
+    name: 'Uganda',
+    is_active: true,
+    min_donor_age: 18,
+    allows_living_donation: true,
+    allows_deceased_donation: true,
+    notes: 'Hospital-verified organ matching',
+  },
 ];

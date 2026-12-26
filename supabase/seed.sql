@@ -10,5 +10,6 @@ values
   ('BR', 'Brazil', true, 18, true, true, 'Regional transplant center coordination'),
   ('CO', 'Colombia', true, 18, true, true, 'Hospital-verified donor & recipient matching'),
   ('MY', 'Malaysia', true, 18, true, true, 'Pledge & hospital verification'),
-  ('AE', 'United Arab Emirates', true, 18, true, true, 'Accredited transplant facilities')
+  ('AE', 'United Arab Emirates', true, 18, true, true, 'Accredited transplant facilities'),
+  ('UG', 'Uganda', true, 18, true, true, 'Hospital-verified organ matching')
 on conflict (code) do nothing;
