@@ -1,0 +1,182 @@
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import type { Session, User } from '@supabase/supabase-js';
+import { isSupabaseConfigured, supabase } from '../../lib/supabase';
+import type { Hospital, Profile, UserRole } from '../../types/database';
+
+interface SignUpPayload {
+  email: string;
+  password: string;
+  role: Exclude<UserRole, 'admin'>;
+  fullName: string;
+  phone: string;
+  countryCode: string;
+  city: string;
+  hospitalName?: string;
+  licenseNumber?: string;
+  address?: string;
+}
+
+interface AuthContextValue {
+  session: Session | null;
+  user: User | null;
+  profile: Profile | null;
+  hospital: Hospital | null;
+  loading: boolean;
+  refreshProfile: () => Promise<void>;
+  signIn: (email: string, password: string) => Promise<{ error: string | null }>;
+  signUp: (payload: SignUpPayload) => Promise<{ error: string | null; needsEmailConfirm?: boolean }>;
+  signOut: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [hospital, setHospital] = useState<Hospital | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadProfileData = async (uid: string) => {
+    const { data: profileData } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', uid)
+      .maybeSingle();
+
+    setProfile(profileData as Profile | null);
+
+    if (profileData?.role === 'hospital') {
+      const { data: hospData } = await supabase
+        .from('hospitals')
+        .select('*')
+        .eq('owner_id', uid)
+        .maybeSingle();
+      setHospital(hospData as Hospital | null);
+    } else {
+      setHospital(null);
+    }
+  };
+
+  const refreshProfile = async () => {
+    if (user) {
+      await loadProfileData(user.id);
+    }
+  };
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) {
+      setLoading(false);
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setUser(data.session?.user ?? null);
+      if (data.session?.user) {
+        loadProfileData(data.session.user.id).finally(() => setLoading(false));
+      } else {
+        setLoading(false);
+      }
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setUser(nextSession?.user ?? null);
+      if (nextSession?.user) {
+        loadProfileData(nextSession.user.id);
+      } else {
+        setProfile(null);
+        setHospital(null);
+      }
+    });
+
+    return () => {
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const signIn = async (email: string, password: string) => {
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    return { error: error ? error.message : null };
+  };
+
+  const signUp = async (payload: SignUpPayload) => {
+    const { data, error } = await supabase.auth.signUp({
+      email: payload.email,
+      password: payload.password,
+      options: {
+        data: {
+          role: payload.role,
+          full_name: payload.fullName,
+        },
+      },
+    });
+
+    if (error) return { error: error.message };
+    if (!data.user) return { error: 'Account creation failed.' };
+
+    // If email confirmation is disabled or session is active, insert profile immediately
+    if (data.session) {
+      const { error: profileError } = await supabase.from('profiles').insert({
+        id: data.user.id,
+        role: payload.role,
+        full_name: payload.fullName,
+        email: payload.email,
+        phone: payload.phone || null,
+        country_code: payload.countryCode,
+        city: payload.city,
+      });
+
+      if (profileError) return { error: profileError.message };
+
+      if (payload.role === 'hospital') {
+        const { error: hospError } = await supabase.from('hospitals').insert({
+          owner_id: data.user.id,
+          name: payload.hospitalName || payload.fullName,
+          license_number: payload.licenseNumber || 'PENDING-LICENSE',
+          country_code: payload.countryCode,
+          city: payload.city,
+          address: payload.address || payload.city,
+          verification_status: 'pending',
+        });
+        if (hospError) return { error: hospError.message };
+      }
+
+      await loadProfileData(data.user.id);
+      return { error: null };
+    }
+
+    return { error: null, needsEmailConfirm: true };
+  };
+
+  const signOut = async () => {
+    await supabase.auth.signOut();
+    setProfile(null);
+    setHospital(null);
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        session,
+        user,
+        profile,
+        hospital,
+        loading,
+        refreshProfile,
+        signIn,
+        signUp,
+        signOut,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  return ctx;
+}

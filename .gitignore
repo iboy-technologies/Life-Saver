@@ -1,25 +1,14 @@
-# Godot 4.2+ specific ignores
-~*.dll
+# Dependencies & build
+node_modules/
+dist/
+dist-ssr/
+*.local
 
-# Godot 4+ specific ignores
-.godot/
-.nomedia
+# Environment variables
+.env
+.env.local
+.env.*.local
 
-# Godot-specific ignores
-.import/
-export.cfg
-export_credentials.cfg
+# Editor & OS
+.DS_Store
 *.tmp
-
-# Imported translations (automatically generated from CSV files)
-*.translation
-
-# Mono-specific ignores
-.mono/
-data_*/
-mono_crash.*.json
-
-# Export outputs
-*.exe
-# Uncomment if your project does not version PCK files as runtime dependencies.
-# *.pck
