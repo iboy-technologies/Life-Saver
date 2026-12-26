@@ -234,3 +234,9 @@ create policy "Authenticated users can insert audit logs"
 create policy "Admins can read audit logs"
   on public.audit_logs for select
   using (public.is_admin());
+
+-- Table-level grants for Supabase anon and authenticated roles
+grant usage on schema public to anon, authenticated;
+grant select on public.supported_countries to anon, authenticated;
+grant select, insert, update on public.profiles, public.hospitals, public.donors, public.patients, public.matches to authenticated;
+grant insert, select on public.audit_logs to authenticated;
