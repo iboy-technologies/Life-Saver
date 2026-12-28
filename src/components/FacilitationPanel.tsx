@@ -49,30 +49,31 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
   const [payerEmail, setPayerEmail] = useState('');
   const [payerPhone, setPayerPhone] = useState('');
   const [paymentReference, setPaymentReference] = useState('');
-  const [payingFlw, setPayingFlw] = useState(false);
+  const [payingOnline, setPayingOnline] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  // Verify Flutterwave redirect callback if present in URL
+  // Verify Pesapal redirect callback if present in URL
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const txId = params.get('transaction_id');
-    const status = params.get('status');
+    const orderTrackingId = params.get('OrderTrackingId');
     const facId = params.get('facilitation_id');
-    if (txId && status === 'successful' && facId && record?.id === facId && record.status !== 'funded') {
-      setPayingFlw(true);
+    if (orderTrackingId && facId && record?.id === facId && record.status !== 'funded') {
+      setPayingOnline(true);
       supabase.functions
-        .invoke('flutterwave-pay', {
-          body: { action: 'verify', transactionId: txId, facilitationId: facId },
+        .invoke('pesapal-pay', {
+          body: { action: 'verify', orderTrackingId, facilitationId: facId },
         })
         .then(({ data, error }) => {
-          setPayingFlw(false);
+          setPayingOnline(false);
           if (error) {
             setMsg(`Payment verification failed: ${error.message}`);
           } else if (data?.verified) {
-            setMsg(`Flutterwave payment verified! Ref: ${data.reference}`);
+            setMsg(`Pesapal payment verified! Ref: ${data.reference}`);
             onUpdated?.();
+          } else {
+            setMsg(`Payment status: ${data?.status || 'Pending'}`);
           }
           window.history.replaceState({}, '', window.location.pathname);
         });
@@ -640,10 +641,9 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
               className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
             />
             <input
-              type="email"
               value={payerEmail}
               onChange={(e) => setPayerEmail(e.target.value)}
-              placeholder="Payer Email (for Flutterwave receipt)"
+              placeholder="Payer Email (for Pesapal receipt)"
               className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
             />
             <input
@@ -660,13 +660,13 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
               <option value="mobile_money_mtn">MTN Mobile Money (Offline Ref)</option>
               <option value="mobile_money_airtel">Airtel Money (Offline Ref)</option>
               <option value="mobile_money_mpesa">M-Pesa (Offline Ref)</option>
-              <option value="card_bank">Card / Bank Transfer</option>
+              <option value="card_bank">Visa / Mastercard / Bank</option>
               <option value="hospital_fund">Hospital Welfare Fund</option>
             </select>
             <input
               value={paymentReference}
               onChange={(e) => setPaymentReference(e.target.value)}
-              placeholder="Offline Transaction Ref (if not using Flutterwave)"
+              placeholder="Offline Transaction Ref (if not using Pesapal)"
               className="sm:col-span-2 rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
             />
           </div>
@@ -675,13 +675,13 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={payingFlw || !record?.id}
+                disabled={payingOnline || !record?.id}
                 onClick={async () => {
                   if (!record?.id) return;
-                  setPayingFlw(true);
+                  setPayingOnline(true);
                   setMsg(null);
                   const redirectUrl = `${window.location.origin}${window.location.pathname}?facilitation_id=${record.id}`;
-                  const { data, error } = await supabase.functions.invoke('flutterwave-pay', {
+                  const { data, error } = await supabase.functions.invoke('pesapal-pay', {
                     body: {
                       action: 'initiate',
                       facilitationId: record.id,
@@ -691,16 +691,16 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
                       redirectUrl,
                     },
                   });
-                  setPayingFlw(false);
+                  setPayingOnline(false);
                   if (error || !data?.link) {
-                    setMsg(error?.message || data?.error || 'Could not start Flutterwave checkout.');
+                    setMsg(error?.message || data?.error || 'Could not start Pesapal checkout.');
                     return;
                   }
                   window.location.href = data.link;
                 }}
                 className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-400 disabled:opacity-50"
               >
-                {payingFlw ? 'Connecting Flutterwave...' : 'Pay with Flutterwave (MoMo / Card / Bank)'}
+                {payingOnline ? 'Connecting Pesapal...' : 'Pay with Pesapal (MoMo / Visa / Mastercard)'}
               </button>
 
               <button
