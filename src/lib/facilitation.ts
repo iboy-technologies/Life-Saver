@@ -29,23 +29,32 @@ export const ORGAN_RECOVERY_DEFAULTS: Record<string, { stayDays: number; recover
   'Bone Marrow': { stayDays: 2, recoveryDays: 5 },
 };
 
+import type { FacilitationCustomItem } from '../types/database';
+
 export interface FacilitationInputs {
   distanceKm: number;
   transportRatePerKm: number;
   hospitalStayDays: number;
   dailyLodgingMealRate: number;
+  companionNeeded?: boolean;
   recoveryDays: number;
   dailyWelfareStipend: number;
   medicalFollowupCost: number;
   contingencyPct: number;
+  customItems?: FacilitationCustomItem[];
 }
 
 export function calculateFacilitationBreakdown(inputs: FacilitationInputs) {
   const transportCost = Math.max(0, inputs.distanceKm * 2 * inputs.transportRatePerKm);
-  const accommodationCost = Math.max(0, inputs.hospitalStayDays * inputs.dailyLodgingMealRate);
+  const companionFactor = inputs.companionNeeded ? 1.5 : 1;
+  const accommodationCost = Math.max(0, inputs.hospitalStayDays * inputs.dailyLodgingMealRate * companionFactor);
   const recoverySupportCost = Math.max(0, inputs.recoveryDays * inputs.dailyWelfareStipend);
   const medicalFollowupCost = Math.max(0, inputs.medicalFollowupCost);
-  const subtotal = transportCost + accommodationCost + recoverySupportCost + medicalFollowupCost;
+  const customItemsCost = (inputs.customItems || [])
+    .filter((item) => item.status !== 'rejected')
+    .reduce((sum, item) => sum + Math.max(0, Number(item.amount) || 0), 0);
+
+  const subtotal = transportCost + accommodationCost + recoverySupportCost + medicalFollowupCost + customItemsCost;
   const contingencyCost = subtotal * (Math.max(0, inputs.contingencyPct) / 100);
   const totalAmount = Math.round((subtotal + contingencyCost) * 100) / 100;
 
@@ -54,6 +63,7 @@ export function calculateFacilitationBreakdown(inputs: FacilitationInputs) {
     accommodationCost: Math.round(accommodationCost * 100) / 100,
     recoverySupportCost: Math.round(recoverySupportCost * 100) / 100,
     medicalFollowupCost: Math.round(medicalFollowupCost * 100) / 100,
+    customItemsCost: Math.round(customItemsCost * 100) / 100,
     contingencyCost: Math.round(contingencyCost * 100) / 100,
     totalAmount,
   };

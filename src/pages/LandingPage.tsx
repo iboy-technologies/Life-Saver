@@ -18,19 +18,46 @@ import { useAuth } from '../features/auth/AuthContext';
 
 function StoryCard({ story }: { story: RecoveryStory }) {
   const [slide, setSlide] = useState(0);
+  const [paused, setPaused] = useState(false);
   const photos = story.photo_urls || [];
+
+  useEffect(() => {
+    if (photos.length <= 1 || paused) return;
+    const timer = window.setInterval(() => {
+      setSlide((s) => (s + 1) % photos.length);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [photos.length, paused]);
 
   return (
     <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col">
       {photos.length > 0 && (
-        <div className="relative h-52 bg-slate-100">
-          <img src={photos[slide]} alt={story.title} className="w-full h-full object-cover" />
+        <div
+          className="relative h-56 bg-slate-100 overflow-hidden"
+          onMouseEnter={() => setPaused(true)}
+          onMouseLeave={() => setPaused(false)}
+          onTouchStart={() => setPaused(true)}
+          onTouchEnd={() => setPaused(false)}
+        >
+          <div
+            className="flex h-full transition-transform duration-700 ease-in-out"
+            style={{ transform: `translateX(-${slide * 100}%)` }}
+          >
+            {photos.map((url, idx) => (
+              <img
+                key={`${url}-${idx}`}
+                src={url}
+                alt={`${story.title} (${idx + 1})`}
+                className="w-full h-full object-cover shrink-0"
+              />
+            ))}
+          </div>
           {photos.length > 1 && (
             <>
               <button
                 type="button"
                 onClick={() => setSlide((s) => (s - 1 + photos.length) % photos.length)}
-                className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/70"
+                className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/70 transition"
                 aria-label="Previous photo"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -38,14 +65,24 @@ function StoryCard({ story }: { story: RecoveryStory }) {
               <button
                 type="button"
                 onClick={() => setSlide((s) => (s + 1) % photos.length)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/70"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/70 transition"
                 aria-label="Next photo"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
-              <span className="absolute bottom-2 right-2 rounded-full bg-black/60 text-white text-[10px] px-2 py-0.5">
-                {slide + 1} / {photos.length}
-              </span>
+              <div className="absolute bottom-2 inset-x-0 flex justify-center gap-1.5">
+                {photos.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setSlide(idx)}
+                    aria-label={`Slide ${idx + 1}`}
+                    className={`h-1.5 rounded-full transition-all ${
+                      idx === slide ? 'w-5 bg-white' : 'w-1.5 bg-white/60'
+                    }`}
+                  />
+                ))}
+              </div>
             </>
           )}
         </div>

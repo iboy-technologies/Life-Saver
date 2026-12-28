@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Calculator, ShieldCheck } from 'lucide-react';
+import { Calculator, CheckCircle2, CreditCard, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
   ORGAN_RECOVERY_DEFAULTS,
@@ -7,7 +7,12 @@ import {
   calculateFacilitationBreakdown,
   formatCurrency,
 } from '../lib/facilitation';
-import type { DonorFacilitation, FacilitationStatus, OrganMatch } from '../types/database';
+import type {
+  DonorFacilitation,
+  FacilitationCustomItem,
+  FacilitationStatus,
+  OrganMatch,
+} from '../types/database';
 
 interface FacilitationPanelProps {
   match: OrganMatch;
@@ -18,9 +23,13 @@ interface FacilitationPanelProps {
 
 export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: FacilitationPanelProps) {
   const defaults = ORGAN_RECOVERY_DEFAULTS[match.organ] ?? { stayDays: 4, recoveryDays: 14 };
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [record, setRecord] = useState<DonorFacilitation | null>(null);
   const [facilitatorType, setFacilitatorType] = useState<'patient' | 'hospital'>('patient');
   const [currency, setCurrency] = useState('USD');
+  const [donorLocation, setDonorLocation] = useState('');
+  const [transportMode, setTransportMode] = useState('road');
+  const [companionNeeded, setCompanionNeeded] = useState(false);
   const [distanceKm, setDistanceKm] = useState(50);
   const [transportRatePerKm, setTransportRatePerKm] = useState(0.5);
   const [hospitalStayDays, setHospitalStayDays] = useState(defaults.stayDays);
@@ -29,7 +38,16 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
   const [dailyWelfareStipend, setDailyWelfareStipend] = useState(25);
   const [medicalFollowupCost, setMedicalFollowupCost] = useState(100);
   const [contingencyPct, setContingencyPct] = useState(10);
+  const [customItems, setCustomItems] = useState<FacilitationCustomItem[]>([]);
+  const [newItemLabel, setNewItemLabel] = useState('');
+  const [newItemAmount, setNewItemAmount] = useState(0);
   const [notes, setNotes] = useState('');
+
+  // Clearance / Payment state
+  const [paymentMethod, setPaymentMethod] = useState('mobile_money_mtn');
+  const [paidByName, setPaidByName] = useState('');
+  const [paymentReference, setPaymentReference] = useState('');
+
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -45,6 +63,9 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
           setRecord(f);
           setFacilitatorType(f.facilitator_type);
           setCurrency(f.currency);
+          setDonorLocation(f.donor_location || '');
+          setTransportMode(f.transport_mode || 'road');
+          setCompanionNeeded(Boolean(f.companion_needed));
           setDistanceKm(Number(f.distance_km));
           setTransportRatePerKm(Number(f.transport_rate_per_km));
           setHospitalStayDays(f.hospital_stay_days);
@@ -53,7 +74,11 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
           setDailyWelfareStipend(Number(f.daily_welfare_stipend));
           setMedicalFollowupCost(Number(f.medical_followup_cost));
           setContingencyPct(Number(f.contingency_pct));
+          setCustomItems(Array.isArray(f.custom_items) ? f.custom_items : []);
           setNotes(f.notes || '');
+          if (f.payment_method) setPaymentMethod(f.payment_method);
+          if (f.paid_by_name) setPaidByName(f.paid_by_name);
+          if (f.payment_reference) setPaymentReference(f.payment_reference);
         }
       });
   }, [match.id]);
@@ -63,18 +88,22 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
     transportRatePerKm,
     hospitalStayDays,
     dailyLodgingMealRate,
+    companionNeeded,
     recoveryDays,
     dailyWelfareStipend,
     medicalFollowupCost,
     contingencyPct,
+    customItems,
   });
 
-  const canEdit = role === 'hospital' || (role === 'patient' && (!record || record.status === 'draft'));
+  const isLockedAfterApproval = Boolean(
+    record && ['approved', 'funded', 'settled'].includes(record.status) && role !== 'hospital'
+  );
 
-  const savePlan = async (nextStatus?: FacilitationStatus) => {
+  const persistPlan = async (overrides: Partial<DonorFacilitation> & { status?: FacilitationStatus } = {}) => {
     setSaving(true);
     setMsg(null);
-    const statusToSave = nextStatus ?? record?.status ?? 'draft';
+    const nextStatus = overrides.status ?? record?.status ?? 'draft';
 
     const payload = {
       match_id: match.id,
@@ -83,6 +112,9 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
       hospital_id: match.hospital_id,
       facilitator_type: facilitatorType,
       currency,
+      donor_location: donorLocation || null,
+      transport_mode: transportMode,
+      companion_needed: companionNeeded,
       distance_km: distanceKm,
       transport_rate_per_km: transportRatePerKm,
       transport_cost: breakdown.transportCost,
@@ -92,10 +124,17 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
       recovery_days: recoveryDays,
       daily_welfare_stipend: dailyWelfareStipend,
       recovery_support_cost: breakdown.recoverySupportCost,
-      medical_followup_cost: breakdown.medicalFollowupCost,
+      medical_followup_cost: medicalFollowupCost,
       contingency_pct: contingencyPct,
+      custom_items: overrides.custom_items ?? customItems,
+      patient_approved: overrides.patient_approved ?? record?.patient_approved ?? false,
+      patient_approved_at: overrides.patient_approved_at ?? record?.patient_approved_at ?? null,
+      payment_method: overrides.payment_method ?? record?.payment_method ?? null,
+      payment_reference: overrides.payment_reference ?? record?.payment_reference ?? null,
+      paid_by_name: overrides.paid_by_name ?? record?.paid_by_name ?? null,
+      cleared_at: overrides.cleared_at ?? record?.cleared_at ?? null,
       total_amount: breakdown.totalAmount,
-      status: statusToSave,
+      status: nextStatus,
       notes: notes || null,
       updated_at: new Date().toISOString(),
     };
@@ -115,171 +154,350 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
     setRecord(data as DonorFacilitation);
     await supabase.from('audit_logs').insert({
       actor_id: actorProfileId,
-      action: `facilitation_${statusToSave}`,
+      action: `facilitation_${nextStatus}`,
       target_type: 'donor_facilitations',
       target_id: (data as DonorFacilitation).id,
       details: { total_amount: breakdown.totalAmount, currency },
     });
-    setMsg(`Facilitation plan saved (${statusToSave}).`);
+    setMsg(`Facilitation updated (${nextStatus}).`);
     onUpdated?.();
   };
+
+  const addCustomItem = () => {
+    if (!newItemLabel.trim() || newItemAmount <= 0) return;
+    const item: FacilitationCustomItem = {
+      id: `${Date.now()}`,
+      label: newItemLabel.trim(),
+      amount: newItemAmount,
+      added_by: role,
+      status: role === 'hospital' ? 'approved' : 'pending',
+    };
+    setCustomItems((prev) => [...prev, item]);
+    setNewItemLabel('');
+    setNewItemAmount(0);
+  };
+
+  const updateItemStatus = (id: string, status: 'approved' | 'rejected') => {
+    setCustomItems((prev) => prev.map((it) => (it.id === id ? { ...it, status } : it)));
+  };
+
+  const isQuotationApproved = record && ['approved', 'funded', 'settled'].includes(record.status);
 
   return (
     <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
           <Calculator className="w-4 h-4 text-brand-700" />
-          <span>Donor Expense Facilitation ({match.organ})</span>
+          <span>Donor Facilitation & Quotation ({match.organ})</span>
         </div>
-        {record && (
-          <span className="rounded-full bg-brand-50 text-brand-800 border border-brand-200 px-2.5 py-0.5 text-xs font-medium capitalize">
-            {record.status}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {record?.patient_approved && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-medium">
+              <CheckCircle2 className="w-3 h-3" /> Patient Approved
+            </span>
+          )}
+          {record && (
+            <span className="rounded-full bg-brand-50 text-brand-800 border border-brand-200 px-2.5 py-0.5 text-xs font-medium capitalize">
+              {record.status}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-600 flex gap-2">
         <ShieldCheck className="w-4 h-4 text-brand-700 shrink-0 mt-0.5" />
         <span>
-          Facilitation strictly reimburses verified donor transport, lodging, meals, and post-transplant recovery welfare
-          audited by the hospital—never payment for organs.
+          Covers verified donor travel, lodging, meals, special care items, and recovery welfare audited by the hospital.
         </span>
       </div>
 
       {msg && <div className="rounded-xl bg-brand-50 border border-brand-200 p-2.5 text-xs text-brand-900">{msg}</div>}
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">Facilitator</label>
-          <select
-            disabled={!canEdit}
-            value={facilitatorType}
-            onChange={(e) => setFacilitatorType(e.target.value as 'patient' | 'hospital')}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+      {/* Stepper */}
+      <div className="flex gap-1.5 text-xs">
+        {(
+          [
+            [1, '1. Location & Travel'],
+            [2, '2. Stay & Recovery'],
+            [3, '3. Special Care & Summary'],
+          ] as const
+        ).map(([s, label]) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => setStep(s)}
+            className={`flex-1 py-2 px-2 rounded-lg font-medium transition ${
+              step === s ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
           >
-            <option value="patient">Patient / Sponsor</option>
-            <option value="hospital">Hospital Fund</option>
-          </select>
-        </div>
-
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">Currency</label>
-          <select
-            disabled={!canEdit}
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
-          >
-            {SUPPORTED_CURRENCIES.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.code}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">One-Way Distance (km)</label>
-          <input
-            type="number"
-            min={0}
-            disabled={!canEdit}
-            value={distanceKm}
-            onChange={(e) => setDistanceKm(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-          />
-        </div>
-
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">Rate / km ({currency})</label>
-          <input
-            type="number"
-            min={0}
-            step="0.1"
-            disabled={!canEdit}
-            value={transportRatePerKm}
-            onChange={(e) => setTransportRatePerKm(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-          />
-        </div>
-
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">Hospital Stay (days)</label>
-          <input
-            type="number"
-            min={0}
-            disabled={!canEdit}
-            value={hospitalStayDays}
-            onChange={(e) => setHospitalStayDays(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-          />
-        </div>
-
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">Lodging & Meals / day</label>
-          <input
-            type="number"
-            min={0}
-            disabled={!canEdit}
-            value={dailyLodgingMealRate}
-            onChange={(e) => setDailyLodgingMealRate(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-          />
-        </div>
-
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">Recovery Days</label>
-          <input
-            type="number"
-            min={0}
-            disabled={!canEdit}
-            value={recoveryDays}
-            onChange={(e) => setRecoveryDays(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-          />
-        </div>
-
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">Welfare Stipend / day</label>
-          <input
-            type="number"
-            min={0}
-            disabled={!canEdit}
-            value={dailyWelfareStipend}
-            onChange={(e) => setDailyWelfareStipend(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-          />
-        </div>
-
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">Post-Op Follow-up</label>
-          <input
-            type="number"
-            min={0}
-            disabled={!canEdit}
-            value={medicalFollowupCost}
-            onChange={(e) => setMedicalFollowupCost(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-          />
-        </div>
-
-        <div>
-          <label className="block font-medium text-slate-600 mb-1">Contingency (%)</label>
-          <input
-            type="number"
-            min={0}
-            max={30}
-            disabled={!canEdit}
-            value={contingencyPct}
-            onChange={(e) => setContingencyPct(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-          />
-        </div>
+            {label}
+          </button>
+        ))}
       </div>
 
+      {step === 1 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Donor Origin (City / District)</label>
+            <input
+              disabled={isLockedAfterApproval}
+              value={donorLocation}
+              onChange={(e) => setDonorLocation(e.target.value)}
+              placeholder="e.g. Gulu, Northern Region"
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Transport Mode</label>
+            <select
+              disabled={isLockedAfterApproval}
+              value={transportMode}
+              onChange={(e) => setTransportMode(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+            >
+              <option value="road">Road / Bus / Taxi</option>
+              <option value="air">Domestic / Regional Flight</option>
+              <option value="ambulance">Medical / Ambulance Transfer</option>
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Currency</label>
+            <select
+              disabled={isLockedAfterApproval}
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+            >
+              {SUPPORTED_CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">One-Way Distance (km)</label>
+            <input
+              type="number"
+              min={0}
+              disabled={isLockedAfterApproval}
+              value={distanceKm}
+              onChange={(e) => setDistanceKm(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Rate / km ({currency})</label>
+            <input
+              type="number"
+              min={0}
+              step="0.1"
+              disabled={isLockedAfterApproval}
+              value={transportRatePerKm}
+              onChange={(e) => setTransportRatePerKm(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Facilitator</label>
+            <select
+              disabled={isLockedAfterApproval}
+              value={facilitatorType}
+              onChange={(e) => setFacilitatorType(e.target.value as 'patient' | 'hospital')}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+            >
+              <option value="patient">Patient / Sponsor</option>
+              <option value="hospital">Hospital Welfare Fund</option>
+            </select>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Hospital Stay (days)</label>
+            <input
+              type="number"
+              min={0}
+              disabled={isLockedAfterApproval}
+              value={hospitalStayDays}
+              onChange={(e) => setHospitalStayDays(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Lodging & Meals / day</label>
+            <input
+              type="number"
+              min={0}
+              disabled={isLockedAfterApproval}
+              value={dailyLodgingMealRate}
+              onChange={(e) => setDailyLodgingMealRate(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Recovery Days</label>
+            <input
+              type="number"
+              min={0}
+              disabled={isLockedAfterApproval}
+              value={recoveryDays}
+              onChange={(e) => setRecoveryDays(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Welfare Stipend / day</label>
+            <input
+              type="number"
+              min={0}
+              disabled={isLockedAfterApproval}
+              value={dailyWelfareStipend}
+              onChange={(e) => setDailyWelfareStipend(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Post-Op Follow-up</label>
+            <input
+              type="number"
+              min={0}
+              disabled={isLockedAfterApproval}
+              value={medicalFollowupCost}
+              onChange={(e) => setMedicalFollowupCost(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+          <div>
+            <label className="block font-medium text-slate-600 mb-1">Contingency (%)</label>
+            <input
+              type="number"
+              min={0}
+              max={30}
+              disabled={isLockedAfterApproval}
+              value={contingencyPct}
+              onChange={(e) => setContingencyPct(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+          <label className="col-span-2 sm:col-span-3 flex items-center gap-2 text-xs text-slate-700 pt-1">
+            <input
+              type="checkbox"
+              disabled={isLockedAfterApproval}
+              checked={companionNeeded}
+              onChange={(e) => setCompanionNeeded(e.target.checked)}
+            />
+            Donor requires a caretaker / companion during stay (+50% lodging/meals allowance)
+          </label>
+        </div>
+      )}
+
+      {step === 3 && (
+        <div className="space-y-3 text-xs">
+          <div className="space-y-2">
+            <p className="font-medium text-slate-700">Special Care / Custom Items (Evaluated by Hospital)</p>
+            {customItems.length > 0 && (
+              <div className="space-y-1.5">
+                {customItems.map((it) => (
+                  <div
+                    key={it.id}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2"
+                  >
+                    <div>
+                      <span className="font-medium text-slate-900">{it.label}</span>{' '}
+                      <span className="text-slate-500">
+                        ({formatCurrency(it.amount, currency)} · by {it.added_by})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize ${
+                          it.status === 'approved'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : it.status === 'rejected'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {it.status}
+                      </span>
+                      {role === 'hospital' && it.status === 'pending' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => updateItemStatus(it.id, 'approved')}
+                            className="text-emerald-700 font-semibold hover:underline"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateItemStatus(it.id, 'rejected')}
+                            className="text-rose-700 font-semibold hover:underline"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                      {!isLockedAfterApproval && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomItems((prev) => prev.filter((x) => x.id !== it.id))}
+                          className="text-slate-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!isLockedAfterApproval && (
+              <div className="flex flex-wrap gap-2">
+                <input
+                  value={newItemLabel}
+                  onChange={(e) => setNewItemLabel(e.target.value)}
+                  placeholder="Special care item (e.g. Childcare, Wheelchair)"
+                  className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-2.5 py-1.5"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={newItemAmount || ''}
+                  onChange={(e) => setNewItemAmount(Number(e.target.value))}
+                  placeholder={`Cost (${currency})`}
+                  className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5"
+                />
+                <button
+                  type="button"
+                  onClick={addCustomItem}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 text-white font-medium"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add
+                </button>
+              </div>
+            )}
+          </div>
+
+          <textarea
+            rows={2}
+            disabled={isLockedAfterApproval}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Additional donor circumstances or clinical notes..."
+            className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+          />
+        </div>
+      )}
+
+      {/* Breakdown Summary */}
       <div className="rounded-xl bg-slate-50 p-3 grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
         <div>
-          <span className="text-slate-500 block">Round-Trip Transport</span>
+          <span className="text-slate-500 block">Transport</span>
           <span className="font-semibold text-slate-900">{formatCurrency(breakdown.transportCost, currency)}</span>
         </div>
         <div>
@@ -291,56 +509,144 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
           <span className="font-semibold text-slate-900">{formatCurrency(breakdown.recoverySupportCost, currency)}</span>
         </div>
         <div>
-          <span className="text-slate-500 block">Follow-up + Buffer</span>
+          <span className="text-slate-500 block">Special + Follow-up</span>
           <span className="font-semibold text-slate-900">
-            {formatCurrency(breakdown.medicalFollowupCost + breakdown.contingencyCost, currency)}
+            {formatCurrency(
+              breakdown.customItemsCost + breakdown.medicalFollowupCost + breakdown.contingencyCost,
+              currency
+            )}
           </span>
         </div>
         <div>
-          <span className="text-slate-500 block">Total Facilitation</span>
+          <span className="text-slate-500 block">Total Quotation</span>
           <span className="font-bold text-brand-800 text-sm">{formatCurrency(breakdown.totalAmount, currency)}</span>
         </div>
       </div>
 
-      {canEdit && (
-        <div className="flex flex-wrap gap-2">
-          {role === 'patient' && (
+      {/* Role Actions */}
+      <div className="flex flex-wrap gap-2">
+        {role === 'donor' && !isLockedAfterApproval && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => persistPlan({ status: 'submitted' })}
+            className="px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 disabled:opacity-50"
+          >
+            Submit Circumstances for Quotation
+          </button>
+        )}
+
+        {role === 'patient' && (
+          <>
+            {!isLockedAfterApproval && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => persistPlan({ status: 'submitted' })}
+                className="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Save / Submit Special Care
+              </button>
+            )}
+            {!record?.patient_approved && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() =>
+                  persistPlan({
+                    patient_approved: true,
+                    patient_approved_at: new Date().toISOString(),
+                    status: record?.status === 'draft' ? 'submitted' : record?.status,
+                  })
+                }
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50"
+              >
+                Approve Facilitation Budget
+              </button>
+            )}
+          </>
+        )}
+
+        {role === 'hospital' && (
+          <>
             <button
               type="button"
               disabled={saving}
-              onClick={() => savePlan('submitted')}
-              className="px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold hover:bg-brand-800 disabled:opacity-50"
+              onClick={() => persistPlan({ status: 'approved' })}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
             >
-              Submit to Hospital for Review
+              Approve Quotation
             </button>
-          )}
-          {role === 'hospital' && (
-            <>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => savePlan('approved')}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
-              >
-                Approve Plan
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => savePlan('funded')}
-                className="px-3.5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold"
-              >
-                Mark Funded
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => savePlan('settled')}
-                className="px-3.5 py-2 rounded-xl bg-slate-700 text-white text-xs font-semibold"
-              >
-                Mark Settled
-              </button>
-            </>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => persistPlan({ status: 'settled' })}
+              className="px-3.5 py-2 rounded-xl bg-slate-700 text-white text-xs font-semibold"
+            >
+              Mark Settled
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Clearance / Payment Section (after quotation approval) */}
+      {isQuotationApproved && (
+        <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-teal-900">
+              <CreditCard className="w-4 h-4 text-teal-700" />
+              <span>Clear Approved Quotation ({formatCurrency(breakdown.totalAmount, currency)})</span>
+            </div>
+            {record?.cleared_at && (
+              <span className="text-[11px] font-semibold text-emerald-700">
+                Cleared {new Date(record.cleared_at).toLocaleDateString()}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+            <select
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+            >
+              <option value="mobile_money_mtn">MTN Mobile Money</option>
+              <option value="mobile_money_airtel">Airtel Money</option>
+              <option value="mobile_money_mpesa">M-Pesa</option>
+              <option value="card_bank">Card / Bank Transfer</option>
+              <option value="hospital_fund">Hospital Welfare Fund</option>
+            </select>
+            <input
+              value={paidByName}
+              onChange={(e) => setPaidByName(e.target.value)}
+              placeholder="Payer / Sponsor Name"
+              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+            />
+            <input
+              value={paymentReference}
+              onChange={(e) => setPaymentReference(e.target.value)}
+              placeholder="Transaction / MoMo Reference"
+              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+            />
+          </div>
+
+          {record?.status !== 'funded' && record?.status !== 'settled' && (
+            <button
+              type="button"
+              disabled={saving || !paidByName.trim() || !paymentReference.trim()}
+              onClick={() =>
+                persistPlan({
+                  status: 'funded',
+                  payment_method: paymentMethod,
+                  paid_by_name: paidByName.trim(),
+                  payment_reference: paymentReference.trim(),
+                  cleared_at: new Date().toISOString(),
+                })
+              }
+              className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 disabled:opacity-50"
+            >
+              Record Payment & Clear Quotation
+            </button>
           )}
         </div>
       )}

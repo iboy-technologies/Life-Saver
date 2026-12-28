@@ -52,6 +52,11 @@ export function AdminDashboard() {
   // Activity filter
   const [logSearch, setLogSearch] = useState('');
 
+  // Add Country form
+  const [newCountryCode, setNewCountryCode] = useState('');
+  const [newCountryName, setNewCountryName] = useState('');
+  const [newCountryMinAge, setNewCountryMinAge] = useState(18);
+
   // Broadcast form
   const [targetRole, setTargetRole] = useState<'all' | UserRole>('all');
   const [category, setCategory] = useState<NotificationCategory>('policy');
@@ -477,31 +482,145 @@ export function AdminDashboard() {
                       </button>
                     </div>
                   )}
+                  {h.verification_status === 'verified' && (
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        onClick={() => setHospitalStatus(h, 'rejected')}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-medium"
+                      >
+                        Terminate Hospital
+                      </button>
+                    </div>
+                  )}
+                  {h.verification_status === 'rejected' && (
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        onClick={() => setHospitalStatus(h, 'verified')}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium"
+                      >
+                        Re-approve Hospital
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
           </section>
 
-          <section className="space-y-3">
-            <h2 className="font-semibold text-slate-900">Supported Countries</h2>
+          <section className="space-y-4">
+            <h2 className="font-semibold text-slate-900">Supported Countries ({countries.length})</h2>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!profile) return;
+                const code = newCountryCode.trim().toUpperCase();
+                if (code.length !== 2 || !newCountryName.trim()) {
+                  setFeedback('Country code must be 2 letters (e.g. TZ) and name is required.');
+                  return;
+                }
+                const { error } = await supabase.from('supported_countries').upsert(
+                  {
+                    code,
+                    name: newCountryName.trim(),
+                    min_donor_age: newCountryMinAge,
+                    is_active: true,
+                    allows_living_donation: true,
+                    allows_deceased_donation: true,
+                  },
+                  { onConflict: 'code' }
+                );
+                if (error) {
+                  setFeedback(error.message);
+                  return;
+                }
+                await supabase.from('audit_logs').insert({
+                  actor_id: profile.id,
+                  action: 'country_added',
+                  target_type: 'supported_countries',
+                  target_id: code,
+                });
+                setNewCountryCode('');
+                setNewCountryName('');
+                setNewCountryMinAge(18);
+                setFeedback(`Added ${code} to supported countries.`);
+                loadData();
+              }}
+              className="flex flex-wrap gap-2 bg-white rounded-2xl border border-slate-200 p-4 text-xs"
+            >
+              <input
+                required
+                maxLength={2}
+                value={newCountryCode}
+                onChange={(e) => setNewCountryCode(e.target.value.toUpperCase())}
+                placeholder="Code (e.g. TZ)"
+                className="w-28 rounded-lg border border-slate-300 px-3 py-2 uppercase"
+              />
+              <input
+                required
+                value={newCountryName}
+                onChange={(e) => setNewCountryName(e.target.value)}
+                placeholder="Country Name (e.g. Tanzania)"
+                className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-3 py-2"
+              />
+              <input
+                type="number"
+                min={16}
+                max={30}
+                value={newCountryMinAge}
+                onChange={(e) => setNewCountryMinAge(Number(e.target.value))}
+                placeholder="Min age"
+                className="w-24 rounded-lg border border-slate-300 px-3 py-2"
+              />
+              <button type="submit" className="px-4 py-2 rounded-lg bg-brand-700 text-white font-semibold">
+                Add Country
+              </button>
+            </form>
+
             <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3">
               {countries.map((c) => (
                 <div
                   key={c.code}
-                  className="rounded-xl bg-white border border-slate-200 px-4 py-3 flex items-center justify-between"
+                  className="rounded-xl bg-white border border-slate-200 px-4 py-3 flex items-center justify-between gap-2"
                 >
                   <div>
-                    <p className="text-sm font-medium text-slate-900">{c.name}</p>
+                    <p className="text-sm font-medium text-slate-900">
+                      {c.name} <span className="text-xs font-mono text-slate-400">({c.code})</span>
+                    </p>
                     <p className="text-xs text-slate-500">Min age {c.min_donor_age}</p>
                   </div>
-                  <button
-                    onClick={() => toggleCountry(c)}
-                    className={`px-3 py-1 rounded-full text-xs font-medium ${
-                      c.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {c.is_active ? 'Active' : 'Disabled'}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => toggleCountry(c)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium ${
+                        c.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {c.is_active ? 'Active' : 'Disabled'}
+                    </button>
+                    <button
+                      type="button"
+                      title="Remove country"
+                      onClick={async () => {
+                        const { error } = await supabase.from('supported_countries').delete().eq('code', c.code);
+                        if (error) {
+                          setFeedback(`Cannot remove ${c.code}: ${error.message} (disable it instead if users reference it).`);
+                          return;
+                        }
+                        if (profile) {
+                          await supabase.from('audit_logs').insert({
+                            actor_id: profile.id,
+                            action: 'country_removed',
+                            target_type: 'supported_countries',
+                            target_id: c.code,
+                          });
+                        }
+                        loadData();
+                      }}
+                      className="p-1 text-slate-400 hover:text-rose-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

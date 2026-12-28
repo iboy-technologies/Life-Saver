@@ -139,6 +139,14 @@ export interface DirectMessage {
 
 export type FacilitationStatus = 'draft' | 'submitted' | 'approved' | 'funded' | 'settled';
 
+export interface FacilitationCustomItem {
+  id: string;
+  label: string;
+  amount: number;
+  added_by: 'donor' | 'patient' | 'hospital';
+  status: 'pending' | 'approved' | 'rejected';
+}
+
 export interface DonorFacilitation {
   id: string;
   match_id: string;
@@ -147,6 +155,9 @@ export interface DonorFacilitation {
   hospital_id: string;
   facilitator_type: 'patient' | 'hospital';
   currency: string;
+  donor_location?: string | null;
+  transport_mode?: string | null;
+  companion_needed?: boolean;
   distance_km: number;
   transport_rate_per_km: number;
   transport_cost: number;
@@ -158,6 +169,13 @@ export interface DonorFacilitation {
   recovery_support_cost: number;
   medical_followup_cost: number;
   contingency_pct: number;
+  custom_items?: FacilitationCustomItem[];
+  patient_approved?: boolean;
+  patient_approved_at?: string | null;
+  payment_method?: string | null;
+  payment_reference?: string | null;
+  paid_by_name?: string | null;
+  cleared_at?: string | null;
   total_amount: number;
   status: FacilitationStatus;
   notes: string | null;
