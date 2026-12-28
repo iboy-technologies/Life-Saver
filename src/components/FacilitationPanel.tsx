@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Calculator, ShieldCheck } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {

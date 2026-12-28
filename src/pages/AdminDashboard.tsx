@@ -731,6 +731,28 @@ export function AdminDashboard() {
               <button type="submit" className="px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold">
                 Add Team Member
               </button>
+
+              {team.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                  {team.map((m) => (
+                    <div key={m.id} className="flex items-center justify-between text-xs">
+                      <span>
+                        <strong>{m.full_name}</strong> · {m.role_title}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await supabase.from('team_members').delete().eq('id', m.id);
+                          loadData();
+                        }}
+                        className="text-rose-600 hover:underline inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </form>
 
             <form onSubmit={createPartner} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
@@ -797,6 +819,28 @@ export function AdminDashboard() {
               <button type="submit" className="px-4 py-2 rounded-xl bg-brand-700 text-white text-xs font-semibold">
                 Add Partner
               </button>
+
+              {partners.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                  {partners.map((p) => (
+                    <div key={p.id} className="flex items-center justify-between text-xs">
+                      <span>
+                        <strong>{p.name}</strong> ({p.category})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await supabase.from('partners').delete().eq('id', p.id);
+                          loadData();
+                        }}
+                        className="text-rose-600 hover:underline inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </form>
           </div>
         </div>
