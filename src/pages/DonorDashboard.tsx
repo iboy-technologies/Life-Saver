@@ -62,9 +62,11 @@ export function DonorDashboard() {
       medical_notes: medicalNotes || null,
     };
 
-    const { data, error } = donor
-      ? await supabase.from('donors').update(payload).eq('id', donor.id).select().single()
-      : await supabase.from('donors').insert(payload).select().single();
+    const { data, error } = await supabase
+      .from('donors')
+      .upsert(payload, { onConflict: 'profile_id' })
+      .select()
+      .single();
 
     setSaving(false);
     if (error) {

@@ -50,9 +50,11 @@ export function PatientDashboard() {
       clinical_notes: clinicalNotes || null,
     };
 
-    const { data, error } = patient
-      ? await supabase.from('patients').update(payload).eq('id', patient.id).select().single()
-      : await supabase.from('patients').insert(payload).select().single();
+    const { data, error } = await supabase
+      .from('patients')
+      .upsert(payload, { onConflict: 'profile_id' })
+      .select()
+      .single();
 
     setSaving(false);
     if (error) {

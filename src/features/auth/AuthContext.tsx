@@ -32,6 +32,32 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function formatAuthError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes('user already registered') || lower.includes('already been registered')) {
+    return 'An account with this email already exists. Please sign in instead.';
+  }
+  if (lower.includes('invalid login credentials')) {
+    return 'Incorrect email or password. Please check your credentials and try again.';
+  }
+  if (lower.includes('email rate limit exceeded')) {
+    return 'Too many confirmation emails sent recently. Please wait a few minutes or sign in if you already registered.';
+  }
+  if (lower.includes('duplicate key')) {
+    if (lower.includes('phone')) {
+      return 'This phone number is already associated with another account.';
+    }
+    if (lower.includes('license')) {
+      return 'A hospital with this license number is already registered.';
+    }
+    if (lower.includes('hospitals')) {
+      return 'This hospital account is already registered.';
+    }
+    return 'An account with these details already exists. Please sign in instead.';
+  }
+  return message;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -59,35 +85,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!profileData && authUser?.user_metadata?.role) {
       const meta = authUser.user_metadata;
       const role = meta.role as Exclude<UserRole, 'admin'>;
-      const { data: insertedProfile, error: insertError } = await supabase
+      const { error: insertError } = await supabase
         .from('profiles')
-        .insert({
-          id: uid,
-          role,
-          full_name: meta.full_name || authUser.email || 'User',
-          email: authUser.email || '',
-          phone: meta.phone || null,
-          country_code: meta.country_code || 'NG',
-          city: meta.city || 'Unspecified',
-        })
-        .select('*')
-        .maybeSingle();
-
-      if (insertError) {
-        setProfileError(insertError.message);
-      } else {
-        profileData = insertedProfile;
-        if (role === 'hospital' && insertedProfile) {
-          const { error: hospInsertError } = await supabase.from('hospitals').insert({
-            owner_id: uid,
-            name: meta.hospital_name || meta.full_name || 'Hospital',
-            license_number: meta.license_number || 'PENDING-LICENSE',
+        .upsert(
+          {
+            id: uid,
+            role,
+            full_name: meta.full_name || authUser.email || 'User',
+            email: authUser.email || '',
+            phone: meta.phone || null,
             country_code: meta.country_code || 'NG',
             city: meta.city || 'Unspecified',
-            address: meta.address || meta.city || 'Unspecified',
-            verification_status: 'pending',
-          });
-          if (hospInsertError) setProfileError(hospInsertError.message);
+          },
+          { onConflict: 'id', ignoreDuplicates: true }
+        );
+
+      if (insertError) {
+        setProfileError(formatAuthError(insertError.message));
+      } else {
+        const { data: fetchedAfterUpsert } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', uid)
+          .maybeSingle();
+        profileData = fetchedAfterUpsert;
+
+        if (role === 'hospital' && profileData) {
+          const { error: hospInsertError } = await supabase
+            .from('hospitals')
+            .upsert(
+              {
+                owner_id: uid,
+                name: meta.hospital_name || meta.full_name || 'Hospital',
+                license_number: meta.license_number || 'PENDING-LICENSE',
+                country_code: meta.country_code || 'NG',
+                city: meta.city || 'Unspecified',
+                address: meta.address || meta.city || 'Unspecified',
+                verification_status: 'pending',
+              },
+              { onConflict: 'owner_id', ignoreDuplicates: true }
+            );
+          if (hospInsertError) setProfileError(formatAuthError(hospInsertError.message));
         }
       }
     }
@@ -108,28 +146,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const completeProfile = async (payload: Omit<SignUpPayload, 'email' | 'password'>) => {
     if (!user) return { error: 'Not signed in.' };
-    const { error: insertError } = await supabase.from('profiles').insert({
-      id: user.id,
-      role: payload.role,
-      full_name: payload.fullName,
-      email: user.email || '',
-      phone: payload.phone || null,
-      country_code: payload.countryCode,
-      city: payload.city,
-    });
-    if (insertError) return { error: insertError.message };
-
-    if (payload.role === 'hospital') {
-      const { error: hospError } = await supabase.from('hospitals').insert({
-        owner_id: user.id,
-        name: payload.hospitalName || payload.fullName,
-        license_number: payload.licenseNumber || 'PENDING-LICENSE',
+    const { error: insertError } = await supabase.from('profiles').upsert(
+      {
+        id: user.id,
+        role: payload.role,
+        full_name: payload.fullName,
+        email: user.email || '',
+        phone: payload.phone || null,
         country_code: payload.countryCode,
         city: payload.city,
-        address: payload.address || payload.city,
-        verification_status: 'pending',
-      });
-      if (hospError) return { error: hospError.message };
+      },
+      { onConflict: 'id', ignoreDuplicates: true }
+    );
+    if (insertError) return { error: formatAuthError(insertError.message) };
+
+    if (payload.role === 'hospital') {
+      const { error: hospError } = await supabase.from('hospitals').upsert(
+        {
+          owner_id: user.id,
+          name: payload.hospitalName || payload.fullName,
+          license_number: payload.licenseNumber || 'PENDING-LICENSE',
+          country_code: payload.countryCode,
+          city: payload.city,
+          address: payload.address || payload.city,
+          verification_status: 'pending',
+        },
+        { onConflict: 'owner_id', ignoreDuplicates: true }
+      );
+      if (hospError) return { error: formatAuthError(hospError.message) };
     }
 
     await loadProfileData(user.id, user);
@@ -176,7 +220,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return { error: error ? error.message : null };
+    return { error: error ? formatAuthError(error.message) : null };
   };
 
   const signUp = async (payload: SignUpPayload) => {
@@ -199,37 +243,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
     });
 
-    if (error) return { error: error.message };
+    if (error) return { error: formatAuthError(error.message) };
     if (!data.user) return { error: 'Account creation failed.' };
+    if (data.user.identities && data.user.identities.length === 0) {
+      return { error: 'An account with this email already exists. Please sign in instead.' };
+    }
 
-    // If email confirmation is disabled or session is active, insert profile immediately
+    // If email confirmation is disabled or session is active, upsert profile safely (avoids race with onAuthStateChange)
     if (data.session) {
-      const { error: profileError } = await supabase.from('profiles').insert({
-        id: data.user.id,
-        role: payload.role,
-        full_name: payload.fullName,
-        email: payload.email,
-        phone: payload.phone || null,
-        country_code: payload.countryCode,
-        city: payload.city,
-      });
-
-      if (profileError) return { error: profileError.message };
-
-      if (payload.role === 'hospital') {
-        const { error: hospError } = await supabase.from('hospitals').insert({
-          owner_id: data.user.id,
-          name: payload.hospitalName || payload.fullName,
-          license_number: payload.licenseNumber || 'PENDING-LICENSE',
+      const { error: profileError } = await supabase.from('profiles').upsert(
+        {
+          id: data.user.id,
+          role: payload.role,
+          full_name: payload.fullName,
+          email: payload.email,
+          phone: payload.phone || null,
           country_code: payload.countryCode,
           city: payload.city,
-          address: payload.address || payload.city,
-          verification_status: 'pending',
-        });
-        if (hospError) return { error: hospError.message };
+        },
+        { onConflict: 'id', ignoreDuplicates: true }
+      );
+
+      if (profileError) return { error: formatAuthError(profileError.message) };
+
+      if (payload.role === 'hospital') {
+        const { error: hospError } = await supabase.from('hospitals').upsert(
+          {
+            owner_id: data.user.id,
+            name: payload.hospitalName || payload.fullName,
+            license_number: payload.licenseNumber || 'PENDING-LICENSE',
+            country_code: payload.countryCode,
+            city: payload.city,
+            address: payload.address || payload.city,
+            verification_status: 'pending',
+          },
+          { onConflict: 'owner_id', ignoreDuplicates: true }
+        );
+        if (hospError) return { error: formatAuthError(hospError.message) };
       }
 
-      await loadProfileData(data.user.id);
+      await loadProfileData(data.user.id, data.user);
       return { error: null };
     }
 
