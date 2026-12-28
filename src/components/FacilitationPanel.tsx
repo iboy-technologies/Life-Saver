@@ -46,10 +46,38 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
   // Clearance / Payment state
   const [paymentMethod, setPaymentMethod] = useState('mobile_money_mtn');
   const [paidByName, setPaidByName] = useState('');
+  const [payerEmail, setPayerEmail] = useState('');
+  const [payerPhone, setPayerPhone] = useState('');
   const [paymentReference, setPaymentReference] = useState('');
+  const [payingFlw, setPayingFlw] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+
+  // Verify Flutterwave redirect callback if present in URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const txId = params.get('transaction_id');
+    const status = params.get('status');
+    const facId = params.get('facilitation_id');
+    if (txId && status === 'successful' && facId && record?.id === facId && record.status !== 'funded') {
+      setPayingFlw(true);
+      supabase.functions
+        .invoke('flutterwave-pay', {
+          body: { action: 'verify', transactionId: txId, facilitationId: facId },
+        })
+        .then(({ data, error }) => {
+          setPayingFlw(false);
+          if (error) {
+            setMsg(`Payment verification failed: ${error.message}`);
+          } else if (data?.verified) {
+            setMsg(`Flutterwave payment verified! Ref: ${data.reference}`);
+            onUpdated?.();
+          }
+          window.history.replaceState({}, '', window.location.pathname);
+        });
+    }
+  }, [record?.id, record?.status, onUpdated]);
 
   useEffect(() => {
     supabase
@@ -604,49 +632,94 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <input
+              value={paidByName}
+              onChange={(e) => setPaidByName(e.target.value)}
+              placeholder="Payer / Sponsor Full Name"
+              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+            />
+            <input
+              type="email"
+              value={payerEmail}
+              onChange={(e) => setPayerEmail(e.target.value)}
+              placeholder="Payer Email (for Flutterwave receipt)"
+              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+            />
+            <input
+              value={payerPhone}
+              onChange={(e) => setPayerPhone(e.target.value)}
+              placeholder="Mobile Money Phone (e.g. +2567...)"
+              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+            />
             <select
               value={paymentMethod}
               onChange={(e) => setPaymentMethod(e.target.value)}
               className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
             >
-              <option value="mobile_money_mtn">MTN Mobile Money</option>
-              <option value="mobile_money_airtel">Airtel Money</option>
-              <option value="mobile_money_mpesa">M-Pesa</option>
+              <option value="mobile_money_mtn">MTN Mobile Money (Offline Ref)</option>
+              <option value="mobile_money_airtel">Airtel Money (Offline Ref)</option>
+              <option value="mobile_money_mpesa">M-Pesa (Offline Ref)</option>
               <option value="card_bank">Card / Bank Transfer</option>
               <option value="hospital_fund">Hospital Welfare Fund</option>
             </select>
             <input
-              value={paidByName}
-              onChange={(e) => setPaidByName(e.target.value)}
-              placeholder="Payer / Sponsor Name"
-              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
-            />
-            <input
               value={paymentReference}
               onChange={(e) => setPaymentReference(e.target.value)}
-              placeholder="Transaction / MoMo Reference"
-              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+              placeholder="Offline Transaction Ref (if not using Flutterwave)"
+              className="sm:col-span-2 rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
             />
           </div>
 
           {record?.status !== 'funded' && record?.status !== 'settled' && (
-            <button
-              type="button"
-              disabled={saving || !paidByName.trim() || !paymentReference.trim()}
-              onClick={() =>
-                persistPlan({
-                  status: 'funded',
-                  payment_method: paymentMethod,
-                  paid_by_name: paidByName.trim(),
-                  payment_reference: paymentReference.trim(),
-                  cleared_at: new Date().toISOString(),
-                })
-              }
-              className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 disabled:opacity-50"
-            >
-              Record Payment & Clear Quotation
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={payingFlw || !record?.id}
+                onClick={async () => {
+                  if (!record?.id) return;
+                  setPayingFlw(true);
+                  setMsg(null);
+                  const redirectUrl = `${window.location.origin}${window.location.pathname}?facilitation_id=${record.id}`;
+                  const { data, error } = await supabase.functions.invoke('flutterwave-pay', {
+                    body: {
+                      action: 'initiate',
+                      facilitationId: record.id,
+                      payerName: paidByName.trim() || 'Life-Saver Sponsor',
+                      payerEmail: payerEmail.trim() || 'sponsor@lifesaver.org',
+                      payerPhone: payerPhone.trim(),
+                      redirectUrl,
+                    },
+                  });
+                  setPayingFlw(false);
+                  if (error || !data?.link) {
+                    setMsg(error?.message || data?.error || 'Could not start Flutterwave checkout.');
+                    return;
+                  }
+                  window.location.href = data.link;
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-400 disabled:opacity-50"
+              >
+                {payingFlw ? 'Connecting Flutterwave...' : 'Pay with Flutterwave (MoMo / Card / Bank)'}
+              </button>
+
+              <button
+                type="button"
+                disabled={saving || !paidByName.trim() || !paymentReference.trim()}
+                onClick={() =>
+                  persistPlan({
+                    status: 'funded',
+                    payment_method: paymentMethod,
+                    paid_by_name: paidByName.trim(),
+                    payment_reference: paymentReference.trim(),
+                    cleared_at: new Date().toISOString(),
+                  })
+                }
+                className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 disabled:opacity-50"
+              >
+                Record Offline Payment
+              </button>
+            </div>
           )}
         </div>
       )}
