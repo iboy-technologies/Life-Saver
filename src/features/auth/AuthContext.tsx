@@ -202,14 +202,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       if (nextSession?.user) {
-        loadProfileData(nextSession.user.id, nextSession.user);
-      } else {
+        if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
+          setLoading(true);
+          loadProfileData(nextSession.user.id, nextSession.user).finally(() => setLoading(false));
+        }
+      } else if (event === 'SIGNED_OUT') {
         setProfile(null);
         setHospital(null);
+        setLoading(false);
       }
     });
 
