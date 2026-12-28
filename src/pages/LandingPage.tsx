@@ -1,14 +1,96 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, Globe2, HeartHandshake, ShieldCheck, Stethoscope } from 'lucide-react';
+import {
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  Globe2,
+  HeartHandshake,
+  ShieldCheck,
+  Sparkles,
+  Stethoscope,
+  Users,
+} from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { FALLBACK_COUNTRIES } from '../lib/countries';
-import type { SupportedCountry } from '../types/database';
+import type { RecoveryStory, SupportedCountry } from '../types/database';
 import { useAuth } from '../features/auth/AuthContext';
+
+function StoryCard({ story }: { story: RecoveryStory }) {
+  const [slide, setSlide] = useState(0);
+  const photos = story.photo_urls || [];
+
+  return (
+    <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col">
+      {photos.length > 0 && (
+        <div className="relative h-52 bg-slate-100">
+          <img src={photos[slide]} alt={story.title} className="w-full h-full object-cover" />
+          {photos.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSlide((s) => (s - 1 + photos.length) % photos.length)}
+                className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/70"
+                aria-label="Previous photo"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSlide((s) => (s + 1) % photos.length)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/50 text-white hover:bg-black/70"
+                aria-label="Next photo"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <span className="absolute bottom-2 right-2 rounded-full bg-black/60 text-white text-[10px] px-2 py-0.5">
+                {slide + 1} / {photos.length}
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
+      <div className="p-5 space-y-2.5 flex-1 flex flex-col">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="rounded-full bg-brand-50 text-brand-800 px-2.5 py-0.5 text-[11px] font-semibold">
+            {story.organ}
+          </span>
+          {story.country_code && (
+            <span className="rounded-full bg-slate-100 text-slate-600 px-2 py-0.5 text-[11px]">
+              {story.country_code}
+            </span>
+          )}
+        </div>
+        <h3 className="font-semibold text-slate-900 text-base">{story.title}</h3>
+        <p className="text-xs font-medium text-brand-700">{story.patient_display_name}</p>
+        <p className="text-sm text-slate-600 leading-relaxed flex-1">{story.story_text}</p>
+
+        {story.video_url && (
+          <div className="pt-2">
+            {story.video_url.includes('youtube.com') || story.video_url.includes('youtu.be') ? (
+              <a
+                href={story.video_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:underline"
+              >
+                Watch Recovery Interview →
+              </a>
+            ) : (
+              <video controls className="w-full rounded-xl max-h-48 bg-black" src={story.video_url} />
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function LandingPage() {
   const { user, profile } = useAuth();
   const [countries, setCountries] = useState<SupportedCountry[]>(FALLBACK_COUNTRIES);
+  const [stories, setStories] = useState<RecoveryStory[]>([]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -19,6 +101,15 @@ export function LandingPage() {
       .order('name')
       .then(({ data }) => {
         if (data && data.length > 0) setCountries(data as SupportedCountry[]);
+      });
+
+    supabase
+      .from('recovery_stories')
+      .select('*')
+      .eq('is_published', true)
+      .order('created_at', { ascending: false })
+      .then(({ data }) => {
+        if (data) setStories(data as RecoveryStory[]);
       });
   }, []);
 
@@ -61,6 +152,13 @@ export function LandingPage() {
                 </Link>
               </>
             )}
+            <Link
+              to="/team-partners"
+              className="inline-flex items-center gap-1.5 px-5 py-3 rounded-xl bg-white/10 border border-white/25 text-white font-semibold text-sm hover:bg-white/20 transition"
+            >
+              <Users className="w-4 h-4" />
+              Team & Partners
+            </Link>
           </div>
         </div>
       </section>
@@ -96,6 +194,28 @@ export function LandingPage() {
             Hospitals undergo admin verification before verifying medical profiles and coordinating compatible matches.
           </p>
         </div>
+      </section>
+
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-slate-900 font-semibold text-lg">
+            <Sparkles className="w-5 h-5 text-brand-700" />
+            <h2>Recovery Stories & Updates</h2>
+          </div>
+        </div>
+
+        {stories.length === 0 ? (
+          <div className="rounded-2xl bg-white border border-slate-200 p-6 text-sm text-slate-600">
+            Recovery stories, patient photo slideshows, and interview videos published by the Life-Saver team will
+            appear here.
+          </div>
+        ) : (
+          <div className="grid gap-5 md:grid-cols-2">
+            {stories.map((story) => (
+              <StoryCard key={story.id} story={story} />
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="rounded-2xl bg-white p-6 border border-slate-200 space-y-4">

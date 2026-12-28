@@ -1,12 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../features/auth/AuthContext';
 import { supabase } from '../lib/supabase';
-import { BLOOD_TYPES, ORGANS, type BloodType, type DonationType, type Donor } from '../types/database';
-import { VerificationBadge } from '../components/StatusBadge';
+import {
+  BLOOD_TYPES,
+  ORGANS,
+  type BloodType,
+  type DonationType,
+  type Donor,
+  type OrganMatch,
+} from '../types/database';
+import { MatchStatusBadge, VerificationBadge } from '../components/StatusBadge';
+import { TimelineTracker, type TimelineStep } from '../components/TimelineTracker';
+import { FacilitationPanel } from '../components/FacilitationPanel';
+import { HospitalDonorChat } from '../components/HospitalDonorChat';
 
 export function DonorDashboard() {
   const { profile } = useAuth();
   const [donor, setDonor] = useState<Donor | null>(null);
+  const [matches, setMatches] = useState<OrganMatch[]>([]);
+  const [hospitalOwnerId, setHospitalOwnerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -25,7 +37,7 @@ export function DonorDashboard() {
       .select('*')
       .eq('profile_id', profile.id)
       .maybeSingle()
-      .then(({ data }) => {
+      .then(async ({ data }) => {
         if (data) {
           const d = data as Donor;
           setDonor(d);
@@ -35,6 +47,29 @@ export function DonorDashboard() {
           setDateOfBirth(d.date_of_birth);
           setIsAvailable(d.is_available);
           setMedicalNotes(d.medical_notes || '');
+
+          const { data: matchData } = await supabase
+            .from('matches')
+            .select('*')
+            .eq('donor_id', d.id)
+            .order('created_at', { ascending: false });
+
+          if (matchData && matchData.length > 0) {
+            setMatches(matchData as OrganMatch[]);
+            const { data: hosp } = await supabase
+              .from('hospitals')
+              .select('owner_id')
+              .eq('id', (matchData[0] as OrganMatch).hospital_id)
+              .maybeSingle();
+            if (hosp) setHospitalOwnerId(hosp.owner_id);
+          } else if (d.verified_by_hospital_id) {
+            const { data: hosp } = await supabase
+              .from('hospitals')
+              .select('owner_id')
+              .eq('id', d.verified_by_hospital_id)
+              .maybeSingle();
+            if (hosp) setHospitalOwnerId(hosp.owner_id);
+          }
         }
         setLoading(false);
       });
@@ -79,8 +114,52 @@ export function DonorDashboard() {
 
   if (loading) return <p className="text-sm text-slate-500">Loading donor profile...</p>;
 
+  const activeMatch = matches[0];
+  const timelineSteps: TimelineStep[] = [
+    {
+      key: 'pledge',
+      label: 'Pledge Submitted',
+      timestamp: donor?.created_at,
+      state: donor ? 'completed' : 'current',
+    },
+    {
+      key: 'verified',
+      label: 'Hospital Verified',
+      description: donor?.verification_status === 'rejected' ? 'Declined by hospital' : 'Medical eligibility check',
+      state:
+        donor?.verification_status === 'verified'
+          ? 'completed'
+          : donor
+            ? 'current'
+            : 'upcoming',
+    },
+    {
+      key: 'matched',
+      label: 'Match Proposed',
+      timestamp: activeMatch?.created_at,
+      description: activeMatch ? `${activeMatch.organ} (${activeMatch.compatibility_score}%)` : 'Awaiting compatible match',
+      state: activeMatch
+        ? 'completed'
+        : donor?.verification_status === 'verified'
+          ? 'current'
+          : 'upcoming',
+    },
+    {
+      key: 'completed',
+      label: 'Procedure & Recovery',
+      timestamp: activeMatch?.updated_at,
+      description: activeMatch ? `Status: ${activeMatch.status.replace('_', ' ')}` : 'Pending match',
+      state:
+        activeMatch?.status === 'completed'
+          ? 'completed'
+          : activeMatch && activeMatch.status !== 'declined'
+            ? 'current'
+            : 'upcoming',
+    },
+  ];
+
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="max-w-3xl mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Donor Portal</h1>
@@ -90,6 +169,34 @@ export function DonorDashboard() {
         </div>
         {donor && <VerificationBadge status={donor.verification_status} />}
       </div>
+
+      <TimelineTracker title="Donor Progress Timeline" steps={timelineSteps} />
+
+      {activeMatch && profile && (
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 flex items-center justify-between">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">
+                Active Match #{activeMatch.id.slice(0, 8)} · {activeMatch.organ}
+              </p>
+              <p className="text-xs text-slate-500">
+                Compatibility {activeMatch.compatibility_score}% (Recipient identity protected)
+              </p>
+            </div>
+            <MatchStatusBadge status={activeMatch.status} />
+          </div>
+
+          <FacilitationPanel match={activeMatch} role="donor" actorProfileId={profile.id} />
+        </div>
+      )}
+
+      {hospitalOwnerId && (
+        <HospitalDonorChat
+          peerId={hospitalOwnerId}
+          peerLabel="Coordinating Hospital"
+          matchId={activeMatch?.id}
+        />
+      )}
 
       {donor?.verification_status === 'pending' && (
         <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">

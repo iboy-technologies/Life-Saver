@@ -1,12 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../features/auth/AuthContext';
 import { supabase } from '../lib/supabase';
-import { BLOOD_TYPES, ORGANS, type BloodType, type Patient, type UrgencyLevel } from '../types/database';
-import { UrgencyBadge, VerificationBadge } from '../components/StatusBadge';
+import {
+  BLOOD_TYPES,
+  ORGANS,
+  type BloodType,
+  type OrganMatch,
+  type Patient,
+  type UrgencyLevel,
+} from '../types/database';
+import { MatchStatusBadge, UrgencyBadge, VerificationBadge } from '../components/StatusBadge';
+import { TimelineTracker, type TimelineStep } from '../components/TimelineTracker';
+import { FacilitationPanel } from '../components/FacilitationPanel';
 
 export function PatientDashboard() {
   const { profile } = useAuth();
   const [patient, setPatient] = useState<Patient | null>(null);
+  const [matches, setMatches] = useState<OrganMatch[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -23,7 +33,7 @@ export function PatientDashboard() {
       .select('*')
       .eq('profile_id', profile.id)
       .maybeSingle()
-      .then(({ data }) => {
+      .then(async ({ data }) => {
         if (data) {
           const p = data as Patient;
           setPatient(p);
@@ -31,6 +41,13 @@ export function PatientDashboard() {
           setOrganNeeded(p.organ_needed);
           setUrgencyLevel(p.urgency_level);
           setClinicalNotes(p.clinical_notes || '');
+
+          const { data: matchData } = await supabase
+            .from('matches')
+            .select('*')
+            .eq('patient_id', p.id)
+            .order('created_at', { ascending: false });
+          if (matchData) setMatches(matchData as OrganMatch[]);
         }
         setLoading(false);
       });
@@ -67,8 +84,55 @@ export function PatientDashboard() {
 
   if (loading) return <p className="text-sm text-slate-500">Loading patient profile...</p>;
 
+  const activeMatch = matches[0];
+  const timelineSteps: TimelineStep[] = [
+    {
+      key: 'submitted',
+      label: 'Profile Submitted',
+      timestamp: patient?.created_at,
+      state: patient ? 'completed' : 'current',
+    },
+    {
+      key: 'verified',
+      label: 'Hospital Verified',
+      description: patient?.verification_status === 'rejected' ? 'Declined' : 'Clinical review',
+      state:
+        patient?.verification_status === 'verified'
+          ? 'completed'
+          : patient
+            ? 'current'
+            : 'upcoming',
+    },
+    {
+      key: 'matched',
+      label: 'Match Proposed & Approved',
+      timestamp: activeMatch?.created_at,
+      description: activeMatch
+        ? `Match #${activeMatch.id.slice(0, 6)} · ${activeMatch.compatibility_score}%`
+        : 'Waiting on compatible donor',
+      state:
+        activeMatch && ['accepted', 'in_transit', 'completed'].includes(activeMatch.status)
+          ? 'completed'
+          : activeMatch?.status === 'proposed' || patient?.verification_status === 'verified'
+            ? 'current'
+            : 'upcoming',
+    },
+    {
+      key: 'transit_ready',
+      label: 'In Transit / Completed',
+      timestamp: activeMatch?.updated_at,
+      description: activeMatch ? `Status: ${activeMatch.status.replace('_', ' ')}` : 'Pending approval',
+      state:
+        activeMatch?.status === 'completed'
+          ? 'completed'
+          : activeMatch && ['accepted', 'in_transit'].includes(activeMatch.status)
+            ? 'current'
+            : 'upcoming',
+    },
+  ];
+
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="max-w-3xl mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Patient Portal</h1>
@@ -84,10 +148,23 @@ export function PatientDashboard() {
         )}
       </div>
 
-      {patient && (
-        <div className="rounded-xl bg-white border border-slate-200 p-4 flex items-center justify-between text-sm">
-          <span className="text-slate-600">Current Waitlist Status</span>
-          <span className="font-semibold capitalize text-brand-800">{patient.waitlist_status}</span>
+      <TimelineTracker title="Transplant Waitlist & Match Timeline" steps={timelineSteps} />
+
+      {activeMatch && profile && (
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 flex items-center justify-between">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">
+                Match #{activeMatch.id.slice(0, 8)} · {activeMatch.organ}
+              </p>
+              <p className="text-xs text-slate-500">
+                Compatibility {activeMatch.compatibility_score}% (Donor identity anonymized for privacy)
+              </p>
+            </div>
+            <MatchStatusBadge status={activeMatch.status} />
+          </div>
+
+          <FacilitationPanel match={activeMatch} role="patient" actorProfileId={profile.id} />
         </div>
       )}
 

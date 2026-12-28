@@ -8,6 +8,7 @@ import { DonorDashboard } from './pages/DonorDashboard';
 import { PatientDashboard } from './pages/PatientDashboard';
 import { HospitalDashboard } from './pages/HospitalDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
+import { TeamPartnersPage } from './pages/TeamPartnersPage';
 import type { UserRole } from './types/database';
 
 function RoleRoute({ role, children }: { role: UserRole; children: React.ReactNode }) {
@@ -25,6 +26,7 @@ export default function App() {
         <Layout>
           <Routes>
             <Route path="/" element={<LandingPage />} />
+            <Route path="/team-partners" element={<TeamPartnersPage />} />
             <Route path="/auth" element={<AuthPage />} />
             <Route
               path="/donor"

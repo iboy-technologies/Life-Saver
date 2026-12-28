@@ -112,3 +112,95 @@ export interface AuditLog {
   details: Record<string, unknown>;
   created_at: string;
 }
+
+export type NotificationCategory = 'urgent' | 'match_update' | 'policy' | 'hospital_message' | 'update';
+
+export interface AppNotification {
+  id: string;
+  recipient_id: string | null;
+  target_role: 'all' | UserRole | null;
+  sender_id: string | null;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  read_by: string[];
+  created_at: string;
+}
+
+export interface DirectMessage {
+  id: string;
+  sender_id: string;
+  recipient_id: string;
+  match_id: string | null;
+  body: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export type FacilitationStatus = 'draft' | 'submitted' | 'approved' | 'funded' | 'settled';
+
+export interface DonorFacilitation {
+  id: string;
+  match_id: string;
+  donor_id: string;
+  patient_id: string;
+  hospital_id: string;
+  facilitator_type: 'patient' | 'hospital';
+  currency: string;
+  distance_km: number;
+  transport_rate_per_km: number;
+  transport_cost: number;
+  hospital_stay_days: number;
+  daily_lodging_meal_rate: number;
+  accommodation_cost: number;
+  recovery_days: number;
+  daily_welfare_stipend: number;
+  recovery_support_cost: number;
+  medical_followup_cost: number;
+  contingency_pct: number;
+  total_amount: number;
+  status: FacilitationStatus;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecoveryStory {
+  id: string;
+  title: string;
+  patient_display_name: string;
+  organ: string;
+  country_code: string | null;
+  story_text: string;
+  photo_urls: string[];
+  video_url: string | null;
+  consent_confirmed: boolean;
+  is_published: boolean;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface TeamMember {
+  id: string;
+  full_name: string;
+  role_title: string;
+  bio: string;
+  photo_url: string | null;
+  display_order: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export type PartnerCategory = 'ministry' | 'hospital' | 'ngo' | 'supporter';
+
+export interface Partner {
+  id: string;
+  name: string;
+  category: PartnerCategory;
+  country_code: string | null;
+  description: string | null;
+  logo_url: string | null;
+  website_url: string | null;
+  is_active: boolean;
+  created_at: string;
+}

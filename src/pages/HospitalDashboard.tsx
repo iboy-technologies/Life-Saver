@@ -5,13 +5,17 @@ import { supabase } from '../lib/supabase';
 import { computeCompatibility } from '../lib/matching';
 import type { Donor, MatchStatus, OrganMatch, Patient } from '../types/database';
 import { MatchStatusBadge, UrgencyBadge, VerificationBadge } from '../components/StatusBadge';
+import { TimelineTracker, type TimelineStep } from '../components/TimelineTracker';
+import { FacilitationPanel } from '../components/FacilitationPanel';
+import { HospitalDonorChat } from '../components/HospitalDonorChat';
 
 export function HospitalDashboard() {
   const { hospital, profile } = useAuth();
-  const [tab, setTab] = useState<'matching' | 'verify' | 'matches'>('matching');
+  const [tab, setTab] = useState<'matching' | 'verify' | 'matches' | 'messages'>('matching');
   const [donors, setDonors] = useState<Donor[]>([]);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [matches, setMatches] = useState<OrganMatch[]>([]);
+  const [selectedDonorProfileId, setSelectedDonorProfileId] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -27,11 +31,17 @@ export function HospitalDashboard() {
       supabase.from('matches').select('*').order('created_at', { ascending: false }),
     ]);
 
-    if (dRes.data) setDonors(dRes.data as Donor[]);
+    if (dRes.data) {
+      const list = dRes.data as Donor[];
+      setDonors(list);
+      if (!selectedDonorProfileId && list.length > 0) {
+        setSelectedDonorProfileId(list[0].profile_id);
+      }
+    }
     if (pRes.data) setPatients(pRes.data as Patient[]);
     if (mRes.data) setMatches(mRes.data as OrganMatch[]);
     setLoading(false);
-  }, [hospital]);
+  }, [hospital, selectedDonorProfileId]);
 
   useEffect(() => {
     loadData();
@@ -55,25 +65,39 @@ export function HospitalDashboard() {
     return pairs.sort((a, b) => b.score - a.score);
   }, [donors, patients]);
 
-  const verifyRecord = async (table: 'donors' | 'patients', id: string, status: 'verified' | 'rejected') => {
+  const verifyRecord = async (
+    table: 'donors' | 'patients',
+    record: Donor | Patient,
+    status: 'verified' | 'rejected'
+  ) => {
     if (!hospital || !profile) return;
     const update =
       table === 'donors'
         ? { verification_status: status, verified_by_hospital_id: hospital.id }
         : { verification_status: status, hospital_id: hospital.id };
 
-    const { error } = await supabase.from(table).update(update).eq('id', id);
+    const { error } = await supabase.from(table).update(update).eq('id', record.id);
     if (error) {
       setFeedback(error.message);
       return;
     }
 
-    await supabase.from('audit_logs').insert({
-      actor_id: profile.id,
-      action: `${table.slice(0, -1)}_${status}`,
-      target_type: table,
-      target_id: id,
-    });
+    await Promise.all([
+      supabase.from('audit_logs').insert({
+        actor_id: profile.id,
+        action: `${table.slice(0, -1)}_${status}`,
+        target_type: table,
+        target_id: record.id,
+      }),
+      supabase.from('notifications').insert({
+        recipient_id: record.profile_id,
+        sender_id: profile.id,
+        category: 'match_update',
+        title: `Profile ${status}`,
+        body: `${hospital.name} marked your ${table.slice(0, -1)} profile as ${status}.`,
+      }),
+    ]);
+
     setFeedback(`Record marked as ${status}.`);
     loadData();
   };
@@ -94,35 +118,72 @@ export function HospitalDashboard() {
       return;
     }
 
-    await supabase.from('audit_logs').insert({
-      actor_id: profile.id,
-      action: 'match_proposed',
-      target_type: 'matches',
-      target_id: `${donor.id}:${patient.id}`,
-      details: { organ: patient.organ_needed, score },
-    });
-    setFeedback('Match proposed and logged.');
+    await Promise.all([
+      supabase.from('audit_logs').insert({
+        actor_id: profile.id,
+        action: 'match_proposed',
+        target_type: 'matches',
+        target_id: `${donor.id}:${patient.id}`,
+        details: { organ: patient.organ_needed, score },
+      }),
+      supabase.from('notifications').insert([
+        {
+          recipient_id: donor.profile_id,
+          sender_id: profile.id,
+          category: 'urgent',
+          title: `New ${patient.organ_needed} Match Proposed`,
+          body: `${hospital.name} proposed a ${score}% compatible match. Open your portal to review details.`,
+        },
+        {
+          recipient_id: patient.profile_id,
+          sender_id: profile.id,
+          category: 'urgent',
+          title: `Potential ${patient.organ_needed} Match Found`,
+          body: `${hospital.name} proposed a ${score}% compatible match for your waitlist request.`,
+        },
+      ]),
+    ]);
+
+    setFeedback('Match proposed and notifications sent.');
     setTab('matches');
     loadData();
   };
 
-  const updateMatchStatus = async (matchId: string, status: MatchStatus) => {
-    if (!profile) return;
+  const updateMatchStatus = async (match: OrganMatch, status: MatchStatus) => {
+    if (!profile || !hospital) return;
     const { error } = await supabase
       .from('matches')
       .update({ status, updated_at: new Date().toISOString() })
-      .eq('id', matchId);
+      .eq('id', match.id);
 
     if (error) {
       setFeedback(error.message);
       return;
     }
-    await supabase.from('audit_logs').insert({
-      actor_id: profile.id,
-      action: `match_${status}`,
-      target_type: 'matches',
-      target_id: matchId,
-    });
+
+    const donor = donors.find((d) => d.id === match.donor_id);
+    const patient = patients.find((p) => p.id === match.patient_id);
+
+    const notifications = [donor?.profile_id, patient?.profile_id]
+      .filter((id): id is string => Boolean(id))
+      .map((recipient_id) => ({
+        recipient_id,
+        sender_id: profile.id,
+        category: 'match_update' as const,
+        title: `Match Status: ${status.replace('_', ' ')}`,
+        body: `${hospital.name} updated your ${match.organ} match to ${status.replace('_', ' ')}.`,
+      }));
+
+    await Promise.all([
+      supabase.from('audit_logs').insert({
+        actor_id: profile.id,
+        action: `match_${status}`,
+        target_type: 'matches',
+        target_id: match.id,
+      }),
+      notifications.length > 0 ? supabase.from('notifications').insert(notifications) : Promise.resolve(),
+    ]);
+
     loadData();
   };
 
@@ -130,38 +191,57 @@ export function HospitalDashboard() {
     return <p className="text-sm text-slate-600">No hospital registration found for this account.</p>;
   }
 
+  const onboardingSteps: TimelineStep[] = [
+    { key: 'applied', label: 'Application Submitted', timestamp: hospital.created_at, state: 'completed' },
+    {
+      key: 'verified',
+      label: 'Admin Verified',
+      timestamp: hospital.verified_at,
+      description:
+        hospital.verification_status === 'rejected'
+          ? 'Declined by Admin'
+          : hospital.verification_status === 'verified'
+            ? 'Approved'
+            : 'Pending Admin approval',
+      state: hospital.verification_status === 'verified' ? 'completed' : 'current',
+    },
+    {
+      key: 'active',
+      label: 'Active Transplant Center',
+      description: 'Verify profiles & coordinate matches',
+      state: hospital.verification_status === 'verified' ? 'completed' : 'upcoming',
+    },
+  ];
+
   if (hospital.verification_status !== 'verified') {
     return (
-      <div className="max-w-xl mx-auto rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-amber-50 text-amber-700">
-            {hospital.verification_status === 'pending' ? (
-              <Clock className="w-6 h-6" />
-            ) : (
-              <ShieldAlert className="w-6 h-6 text-rose-600" />
-            )}
+      <div className="max-w-2xl mx-auto space-y-6">
+        <TimelineTracker title="Hospital Onboarding Timeline" steps={onboardingSteps} />
+        <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-amber-50 text-amber-700">
+              {hospital.verification_status === 'pending' ? (
+                <Clock className="w-6 h-6" />
+              ) : (
+                <ShieldAlert className="w-6 h-6 text-rose-600" />
+              )}
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-slate-900">{hospital.name}</h1>
+              <VerificationBadge status={hospital.verification_status} />
+            </div>
           </div>
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">{hospital.name}</h1>
-            <VerificationBadge status={hospital.verification_status} />
-          </div>
-        </div>
-        <p className="text-sm text-slate-600">
-          {hospital.verification_status === 'pending'
-            ? 'Your hospital is currently awaiting Admin verification. Once approved, you will be able to verify donors/patients and run organ compatibility matching.'
-            : 'Your hospital verification was declined. Please contact platform administrators for review.'}
-        </p>
-        <div className="rounded-xl bg-slate-50 p-4 text-xs text-slate-700 space-y-1">
-          <div>
-            <span className="font-medium">License:</span> {hospital.license_number}
-          </div>
-          <div>
-            <span className="font-medium">Location:</span> {hospital.address}, {hospital.city}, {hospital.country_code}
-          </div>
+          <p className="text-sm text-slate-600">
+            {hospital.verification_status === 'pending'
+              ? 'Your hospital is currently awaiting Admin verification. Once approved, you will be able to verify donors/patients and run organ compatibility matching.'
+              : 'Your hospital verification was declined. Please contact platform administrators for review.'}
+          </p>
         </div>
       </div>
     );
   }
+
+  const selectedDonor = donors.find((d) => d.profile_id === selectedDonorProfileId);
 
   return (
     <div className="space-y-6">
@@ -181,6 +261,7 @@ export function HospitalDashboard() {
             ['matching', `Compatible Matches (${compatiblePairs.length})`],
             ['verify', 'Verify Profiles'],
             ['matches', `Active Matches (${matches.length})`],
+            ['messages', 'Message Donors'],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -252,13 +333,13 @@ export function HospitalDashboard() {
                 {d.verification_status === 'pending' && (
                   <div className="flex gap-2 pt-1">
                     <button
-                      onClick={() => verifyRecord('donors', d.id, 'verified')}
+                      onClick={() => verifyRecord('donors', d, 'verified')}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium"
                     >
                       Verify
                     </button>
                     <button
-                      onClick={() => verifyRecord('donors', d.id, 'rejected')}
+                      onClick={() => verifyRecord('donors', d, 'rejected')}
                       className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-medium"
                     >
                       Reject
@@ -285,13 +366,13 @@ export function HospitalDashboard() {
                 {p.verification_status === 'pending' && (
                   <div className="flex gap-2 pt-1">
                     <button
-                      onClick={() => verifyRecord('patients', p.id, 'verified')}
+                      onClick={() => verifyRecord('patients', p, 'verified')}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium"
                     >
                       Verify
                     </button>
                     <button
-                      onClick={() => verifyRecord('patients', p.id, 'rejected')}
+                      onClick={() => verifyRecord('patients', p, 'rejected')}
                       className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-medium"
                     >
                       Reject
@@ -302,57 +383,85 @@ export function HospitalDashboard() {
             ))}
           </div>
         </div>
-      ) : (
-        <div className="space-y-3">
+      ) : tab === 'matches' ? (
+        <div className="space-y-4">
           {matches.map((m) => (
-            <div
-              key={m.id}
-              className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-900 text-sm">{m.organ}</span>
-                  <MatchStatusBadge status={m.status} />
-                  <span className="text-xs text-slate-500">Score {m.compatibility_score}%</span>
+            <div key={m.id} className="space-y-3 rounded-2xl bg-slate-100/70 p-3 border border-slate-200">
+              <div className="rounded-xl bg-white border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-900 text-sm">{m.organ}</span>
+                    <MatchStatusBadge status={m.status} />
+                    <span className="text-xs text-slate-500">Score {m.compatibility_score}%</span>
+                  </div>
+                  <p className="text-xs text-slate-500">Match ID: {m.id.slice(0, 8)}...</p>
                 </div>
-                <p className="text-xs text-slate-500">Match ID: {m.id.slice(0, 8)}...</p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {m.status === 'proposed' && (
-                  <>
+                <div className="flex flex-wrap gap-2">
+                  {m.status === 'proposed' && (
+                    <>
+                      <button
+                        onClick={() => updateMatchStatus(m, 'accepted')}
+                        className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-medium"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        onClick={() => updateMatchStatus(m, 'declined')}
+                        className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 text-xs font-medium"
+                      >
+                        Decline
+                      </button>
+                    </>
+                  )}
+                  {m.status === 'accepted' && (
                     <button
-                      onClick={() => updateMatchStatus(m.id, 'accepted')}
-                      className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-medium"
+                      onClick={() => updateMatchStatus(m, 'in_transit')}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-medium"
                     >
-                      Accept
+                      Mark In Transit
                     </button>
+                  )}
+                  {m.status === 'in_transit' && (
                     <button
-                      onClick={() => updateMatchStatus(m.id, 'declined')}
-                      className="px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 text-xs font-medium"
+                      onClick={() => updateMatchStatus(m, 'completed')}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium"
                     >
-                      Decline
+                      Complete Transplant
                     </button>
-                  </>
-                )}
-                {m.status === 'accepted' && (
-                  <button
-                    onClick={() => updateMatchStatus(m.id, 'in_transit')}
-                    className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-medium"
-                  >
-                    Mark In Transit
-                  </button>
-                )}
-                {m.status === 'in_transit' && (
-                  <button
-                    onClick={() => updateMatchStatus(m.id, 'completed')}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium"
-                  >
-                    Complete Transplant
-                  </button>
-                )}
+                  )}
+                </div>
               </div>
+
+              {profile && (
+                <FacilitationPanel match={m} role="hospital" actorProfileId={profile.id} onUpdated={loadData} />
+              )}
             </div>
           ))}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Select Donor to Message</label>
+            <select
+              value={selectedDonorProfileId}
+              onChange={(e) => setSelectedDonorProfileId(e.target.value)}
+              className="w-full max-w-sm rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              {donors.map((d) => (
+                <option key={d.id} value={d.profile_id}>
+                  {d.profiles?.full_name || 'Donor'} ({d.blood_type})
+                </option>
+              ))}
+            </select>
+          </div>
+          {selectedDonor ? (
+            <HospitalDonorChat
+              peerId={selectedDonor.profile_id}
+              peerLabel={selectedDonor.profiles?.full_name || 'Donor'}
+            />
+          ) : (
+            <p className="text-sm text-slate-500">No donors available to message.</p>
+          )}
         </div>
       )}
     </div>
