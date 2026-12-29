@@ -1,19 +1,24 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  ArrowRight,
   Building2,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Droplets,
   Globe2,
   HeartHandshake,
   ShieldCheck,
   Sparkles,
   Stethoscope,
   Users,
+  XCircle,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { FALLBACK_COUNTRIES } from '../lib/countries';
-import type { RecoveryStory, SupportedCountry } from '../types/database';
+import { isBloodCompatible } from '../lib/matching';
+import { BLOOD_TYPES, type BloodType, type RecoveryStory, type SupportedCountry } from '../types/database';
 import { useAuth } from '../features/auth/AuthContext';
 
 function StoryCard({ story }: { story: RecoveryStory }) {
@@ -128,6 +133,11 @@ export function LandingPage() {
   const { user, profile } = useAuth();
   const [countries, setCountries] = useState<SupportedCountry[]>(FALLBACK_COUNTRIES);
   const [stories, setStories] = useState<RecoveryStory[]>([]);
+  const [verifiedHospCount, setVerifiedHospCount] = useState<number>(0);
+
+  // Interactive ABO compatibility checker
+  const [checkDonorBlood, setCheckDonorBlood] = useState<BloodType>('O-');
+  const [checkPatientBlood, setCheckPatientBlood] = useState<BloodType>('A+');
 
   // Financial Support / Donation state
   const [donationAmount, setDonationAmount] = useState(25);
@@ -185,17 +195,31 @@ export function LandingPage() {
       .then(({ data }) => {
         if (data) setStories(data as RecoveryStory[]);
       });
+
+    supabase
+      .from('hospitals')
+      .select('id', { count: 'exact', head: true })
+      .eq('verification_status', 'verified')
+      .then(({ count }) => {
+        if (typeof count === 'number') setVerifiedHospCount(count);
+      });
   }, []);
+
+  const compatible = isBloodCompatible(checkDonorBlood, checkPatientBlood);
 
   return (
     <div className="space-y-10">
-      <section className="rounded-3xl bg-gradient-to-br from-brand-700 to-teal-900 text-white p-6 md:p-12 shadow-sm">
-        <div className="max-w-2xl space-y-4">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium">
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-700 via-teal-800 to-slate-900 text-white p-6 md:p-12 shadow-lg animate-fade-up">
+        <div className="pointer-events-none absolute -top-20 -right-20 w-72 h-72 rounded-full bg-teal-400/20 blur-3xl animate-float-slow" />
+        <div className="pointer-events-none absolute -bottom-24 -left-16 w-64 h-64 rounded-full bg-emerald-300/15 blur-3xl" />
+
+        <div className="relative max-w-2xl space-y-4">
+          <span className="inline-flex items-center gap-2 rounded-full bg-white/15 backdrop-blur px-3 py-1 text-xs font-medium">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <Globe2 className="w-3.5 h-3.5" />
             Global Hospital-Verified Organ Network
           </span>
-          <h1 className="text-3xl md:text-4xl font-bold tracking-tight">
+          <h1 className="text-3xl md:text-5xl font-bold tracking-tight leading-tight">
             Connecting organ donors, patients, and verified hospitals.
           </h1>
           <p className="text-teal-100 text-sm md:text-base leading-relaxed">
@@ -206,21 +230,21 @@ export function LandingPage() {
             {user && profile ? (
               <Link
                 to={`/${profile.role}`}
-                className="px-5 py-3 rounded-xl bg-white text-brand-800 font-semibold text-sm hover:bg-teal-50 transition"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white text-brand-800 font-semibold text-sm hover:bg-teal-50 hover:scale-[1.02] active:scale-[0.98] transition"
               >
-                Go to my {profile.role} portal
+                Go to my {profile.role} portal <ArrowRight className="w-4 h-4" />
               </Link>
             ) : (
               <>
                 <Link
                   to="/auth?mode=signup&role=donor"
-                  className="px-5 py-3 rounded-xl bg-white text-brand-800 font-semibold text-sm hover:bg-teal-50 transition"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white text-brand-800 font-semibold text-sm hover:bg-teal-50 hover:scale-[1.02] active:scale-[0.98] transition"
                 >
-                  Register as Donor
+                  Register as Donor <ArrowRight className="w-4 h-4" />
                 </Link>
                 <Link
                   to="/auth?mode=signup&role=hospital"
-                  className="px-5 py-3 rounded-xl bg-teal-600/60 border border-white/30 text-white font-semibold text-sm hover:bg-teal-600 transition"
+                  className="px-5 py-3 rounded-xl bg-teal-600/60 border border-white/30 text-white font-semibold text-sm hover:bg-teal-600 hover:scale-[1.02] transition"
                 >
                   Hospital Onboarding
                 </Link>
@@ -237,9 +261,29 @@ export function LandingPage() {
         </div>
       </section>
 
+      {/* Live Network Stats */}
+      <section className="grid grid-cols-3 gap-3 md:gap-4 animate-fade-up">
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 text-center transition hover:shadow-md">
+          <p className="text-2xl md:text-3xl font-bold text-brand-700">{countries.length}</p>
+          <p className="text-xs text-slate-600 mt-0.5">Active Countries</p>
+        </div>
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 text-center transition hover:shadow-md">
+          <p className="text-2xl md:text-3xl font-bold text-brand-700">{verifiedHospCount}</p>
+          <p className="text-xs text-slate-600 mt-0.5">Verified Hospitals</p>
+        </div>
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 text-center transition hover:shadow-md">
+          <p className="text-2xl md:text-3xl font-bold text-brand-700">{stories.length}</p>
+          <p className="text-xs text-slate-600 mt-0.5">Recovery Stories</p>
+        </div>
+      </section>
+
+      {/* Interactive Role Cards */}
       <section className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-2">
-          <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center">
+        <Link
+          to="/auth?mode=signup&role=donor"
+          className="group rounded-2xl bg-white p-5 border border-slate-200 space-y-2 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-brand-300"
+        >
+          <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center transition-transform group-hover:scale-110">
             <HeartHandshake className="w-5 h-5" />
           </div>
           <h2 className="font-semibold text-slate-900">Donors</h2>
@@ -247,26 +291,113 @@ export function LandingPage() {
             Pledge organs as a living or deceased donor, manage availability, and get medically verified by a local
             hospital.
           </p>
-        </div>
+        </Link>
 
-        <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-2">
-          <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center">
+        <Link
+          to="/auth?mode=signup&role=patient"
+          className="group rounded-2xl bg-white p-5 border border-slate-200 space-y-2 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-brand-300"
+        >
+          <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center transition-transform group-hover:scale-110">
             <Stethoscope className="w-5 h-5" />
           </div>
           <h2 className="font-semibold text-slate-900">Patients</h2>
           <p className="text-sm text-slate-600">
             Register your needed organ, blood type, and urgency level, and track your waitlist and match progress.
           </p>
-        </div>
+        </Link>
 
-        <div className="rounded-2xl bg-white p-5 border border-slate-200 space-y-2">
-          <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center">
+        <Link
+          to="/auth?mode=signup&role=hospital"
+          className="group rounded-2xl bg-white p-5 border border-slate-200 space-y-2 transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:border-brand-300"
+        >
+          <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center transition-transform group-hover:scale-110">
             <Building2 className="w-5 h-5" />
           </div>
           <h2 className="font-semibold text-slate-900">Verified Hospitals</h2>
           <p className="text-sm text-slate-600">
             Hospitals undergo admin verification before verifying medical profiles and coordinating compatible matches.
           </p>
+        </Link>
+      </section>
+
+      {/* Interactive Blood-Type Compatibility Explorer */}
+      <section className="rounded-3xl bg-white border border-slate-200 p-6 space-y-4 shadow-sm">
+        <div className="flex items-center gap-2">
+          <Droplets className="w-5 h-5 text-rose-600" />
+          <h2 className="text-lg font-bold text-slate-900">Interactive ABO Blood Compatibility Checker</h2>
+        </div>
+        <p className="text-xs text-slate-600">
+          Test how our matching engine evaluates blood-type compatibility between a donor and a recipient.
+        </p>
+
+        <div className="grid gap-4 md:grid-cols-3 items-center">
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold text-slate-700">Donor Blood Type</span>
+            <div className="flex flex-wrap gap-1.5">
+              {BLOOD_TYPES.map((bt) => (
+                <button
+                  key={bt}
+                  type="button"
+                  onClick={() => setCheckDonorBlood(bt)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
+                    checkDonorBlood === bt
+                      ? 'bg-brand-700 text-white border-brand-700 scale-105'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {bt}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold text-slate-700">Recipient Blood Type</span>
+            <div className="flex flex-wrap gap-1.5">
+              {BLOOD_TYPES.map((bt) => (
+                <button
+                  key={bt}
+                  type="button"
+                  onClick={() => setCheckPatientBlood(bt)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition ${
+                    checkPatientBlood === bt
+                      ? 'bg-slate-900 text-white border-slate-900 scale-105'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {bt}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div
+            className={`rounded-2xl p-4 border transition-all duration-300 ${
+              compatible ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'
+            }`}
+          >
+            <div className="flex items-center gap-2 font-bold text-sm">
+              {compatible ? (
+                <>
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  <span className="text-emerald-900">Compatible Match</span>
+                </>
+              ) : (
+                <>
+                  <XCircle className="w-5 h-5 text-rose-600" />
+                  <span className="text-rose-900">Incompatible ABO/Rh</span>
+                </>
+              )}
+            </div>
+            <p className="text-xs mt-1 text-slate-700">
+              {checkDonorBlood} donor → {checkPatientBlood} recipient:{' '}
+              {compatible
+                ? checkDonorBlood === checkPatientBlood
+                  ? 'Exact blood-type match (highest ABO score).'
+                  : 'Compatible via ABO/Rh donor rules.'
+                : 'Hospitals will look for another compatible donor.'}
+            </p>
+          </div>
         </div>
       </section>
 

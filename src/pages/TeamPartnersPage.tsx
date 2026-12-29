@@ -62,9 +62,18 @@ export function TeamPartnersPage() {
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
             {team.map((member) => (
-              <div key={member.id} className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+              <div
+                key={member.id}
+                className="group rounded-2xl bg-white border border-slate-200 overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-lg"
+              >
                 {member.photo_url ? (
-                  <img src={member.photo_url} alt={member.full_name} className="w-full h-48 object-cover" />
+                  <div className="overflow-hidden h-48">
+                    <img
+                      src={member.photo_url}
+                      alt={member.full_name}
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                  </div>
                 ) : (
                   <div className="w-full h-48 bg-brand-50 flex items-center justify-center text-brand-700 font-bold text-2xl">
                     {member.full_name.slice(0, 2).toUpperCase()}

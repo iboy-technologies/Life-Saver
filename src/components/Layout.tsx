@@ -68,9 +68,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2.5 text-brand-700 font-bold text-lg">
-            <span className="p-2 rounded-xl bg-brand-50 text-brand-700">
+          <Link to="/" className="flex items-center gap-2.5 text-brand-700 font-bold text-lg group">
+            <span className="relative p-2 rounded-xl bg-brand-50 text-brand-700 transition-transform duration-200 group-hover:scale-105">
               <HeartPulse className="w-5 h-5" />
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 animate-ping opacity-75" />
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500" />
             </span>
             <span>Life-Saver</span>
           </Link>
