@@ -129,6 +129,43 @@ export function LandingPage() {
   const [countries, setCountries] = useState<SupportedCountry[]>(FALLBACK_COUNTRIES);
   const [stories, setStories] = useState<RecoveryStory[]>([]);
 
+  // Financial Support / Donation state
+  const [donationAmount, setDonationAmount] = useState(25);
+  const [donationCause, setDonationCause] = useState('general_welfare');
+  const [donorName, setDonorName] = useState('');
+  const [donorEmail, setDonorEmail] = useState('');
+  const [donationMsg, setDonationMsg] = useState('');
+  const [donating, setDonating] = useState(false);
+  const [donationNotice, setDonationNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const donationId = params.get('donation_id');
+    const orderId = params.get('token');
+    const ppStatus = params.get('paypal_status');
+    if (donationId && ppStatus === 'cancelled') {
+      setDonationNotice('Donation checkout was cancelled.');
+      window.history.replaceState({}, '', window.location.pathname);
+      return;
+    }
+    if (donationId && orderId && ppStatus === 'success') {
+      setDonating(true);
+      supabase.functions
+        .invoke('paypal-pay', {
+          body: { action: 'donate-verify', orderId, donationId },
+        })
+        .then(({ data, error }) => {
+          setDonating(false);
+          if (error) {
+            setDonationNotice(`Could not verify donation: ${error.message}`);
+          } else if (data?.verified) {
+            setDonationNotice(`Thank you for your generous support! PayPal Ref: ${data.reference}`);
+          }
+          window.history.replaceState({}, '', window.location.pathname);
+        });
+    }
+  }, []);
+
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     supabase
@@ -253,6 +290,131 @@ export function LandingPage() {
             ))}
           </div>
         )}
+      </section>
+
+      <section className="rounded-3xl bg-white border border-slate-200 p-6 md:p-8 space-y-5">
+        <div className="space-y-1.5 max-w-2xl">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 text-brand-800 px-3 py-1 text-xs font-semibold">
+            <HeartHandshake className="w-3.5 h-3.5" />
+            Financial Support & Sponsorship
+          </span>
+          <h2 className="text-xl md:text-2xl font-bold text-slate-900">
+            Can’t donate an organ? You can still save a life.
+          </h2>
+          <p className="text-sm text-slate-600">
+            Your financial contribution helps cover donor travel, post-transplant recovery welfare, and urgent patient
+            support through our verified hospital network.
+          </p>
+        </div>
+
+        {donationNotice && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-medium text-emerald-900">
+            {donationNotice}
+          </div>
+        )}
+
+        <div className="grid gap-5 md:grid-cols-2">
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-2">Choose Support Amount (USD)</label>
+              <div className="flex flex-wrap gap-2">
+                {[10, 25, 50, 100, 250].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setDonationAmount(amt)}
+                    className={`px-4 py-2 rounded-xl text-xs font-semibold border transition ${
+                      donationAmount === amt
+                        ? 'bg-brand-700 text-white border-brand-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    ${amt}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={1}
+                  value={donationAmount}
+                  onChange={(e) => setDonationAmount(Math.max(1, Number(e.target.value)))}
+                  className="w-24 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  aria-label="Custom USD amount"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Where should this help?</label>
+              <select
+                value={donationCause}
+                onChange={(e) => setDonationCause(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white"
+              >
+                <option value="general_welfare">Where Needed Most (Life-Saver Welfare Fund)</option>
+                <option value="donor_travel">Donor Travel & Recovery Facilitation</option>
+                <option value="patient_support">Urgent Patient Treatment Support</option>
+                <option value="medical_equipment">Hospital Logistics & Cold-Chain Support</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                value={donorName}
+                onChange={(e) => setDonorName(e.target.value)}
+                placeholder="Your Name (optional)"
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+              <input
+                type="email"
+                value={donorEmail}
+                onChange={(e) => setDonorEmail(e.target.value)}
+                placeholder="Email for receipt (optional)"
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <textarea
+              rows={2}
+              value={donationMsg}
+              onChange={(e) => setDonationMsg(e.target.value)}
+              placeholder="Optional note of encouragement for patients & donors..."
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              disabled={donating || donationAmount < 1}
+              onClick={async () => {
+                setDonating(true);
+                setDonationNotice(null);
+                const redirectUrl = `${window.location.origin}${window.location.pathname}`;
+                const { data, error } = await supabase.functions.invoke('paypal-pay', {
+                  body: {
+                    action: 'donate-initiate',
+                    amountUsd: donationAmount,
+                    cause: donationCause,
+                    donorName,
+                    donorEmail,
+                    message: donationMsg,
+                    redirectUrl,
+                  },
+                });
+                setDonating(false);
+                if (error || !data?.link) {
+                  setDonationNotice(error?.message || data?.error || 'Could not start PayPal donation.');
+                  return;
+                }
+                window.location.href = data.link;
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0070ba] text-white text-sm font-bold hover:bg-[#005ea6] disabled:opacity-50 transition"
+            >
+              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M7.076 21.337H2.47a.641.641 0 0 1-.633-.74L4.944.901C5.026.382 5.474 0 5.998 0h7.46c2.57 0 4.578.543 5.69 1.81 1.01 1.15 1.304 2.42 1.012 4.287-.023.143-.047.288-.077.437-.983 5.05-4.349 6.797-8.647 6.797h-2.19c-.524 0-.968.382-1.05.9l-1.12 7.106zm14.146-14.42a3.35 3.35 0 0 0-.607-.541c-.013.076-.026.175-.041.254-.93 4.778-4.005 7.201-9.138 7.201h-2.19a.563.563 0 0 0-.556.479l-1.187 7.527h-.506l-.24 1.516a.56.56 0 0 0 .554.647h3.882c.46 0 .85-.334.922-.788.06-.26.76-4.852.816-5.09a.932.932 0 0 1 .923-.788h.58c3.76 0 6.705-1.528 7.565-5.946.36-1.847.174-3.388-.777-4.471z" />
+              </svg>
+              <span>{donating ? 'Connecting PayPal...' : `Donate $${donationAmount} via PayPal (Visa / Mastercard)`}</span>
+            </button>
+          </div>
+        </div>
       </section>
 
       <section className="rounded-2xl bg-white p-6 border border-slate-200 space-y-4">

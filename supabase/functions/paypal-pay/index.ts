@@ -1,5 +1,5 @@
 // Supabase Edge Function: paypal-pay (PayPal REST API v2 Orders)
-// Supports PayPal Balance, Visa, Mastercard, and Amex
+// Supports Facilitation clearance + Public Financial Donations (PayPal, Visa, Mastercard)
 // Secrets: PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_ENV ('sandbox' | 'live')
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -94,7 +94,6 @@ Deno.serve(async (req) => {
         });
       }
 
-      // Convert local currency to USD for PayPal checkout compatibility
       const currency = (fac.currency || 'USD').toUpperCase();
       const rate = USD_RATES[currency] || 1;
       const usdAmount = Math.max(1, Number(fac.total_amount) / rate).toFixed(2);
@@ -112,10 +111,7 @@ Deno.serve(async (req) => {
             {
               reference_id: fac.id,
               description: `Life-Saver Donor Facilitation (${fac.id.slice(0, 8)})`,
-              amount: {
-                currency_code: 'USD',
-                value: usdAmount,
-              },
+              amount: { currency_code: 'USD', value: usdAmount },
             },
           ],
           application_context: {
@@ -168,8 +164,7 @@ Deno.serve(async (req) => {
         );
       }
 
-      const captureId =
-        captureJson.purchase_units?.[0]?.payments?.captures?.[0]?.id || orderId;
+      const captureId = captureJson.purchase_units?.[0]?.payments?.captures?.[0]?.id || orderId;
       const paypalPayer =
         captureJson.payer?.name
           ? `${captureJson.payer.name.given_name || ''} ${captureJson.payer.name.surname || ''}`.trim()
@@ -189,6 +184,122 @@ Deno.serve(async (req) => {
           })
           .eq('id', facilitationId);
       }
+
+      return new Response(JSON.stringify({ verified: true, reference: captureId }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (action === 'donate-initiate') {
+      const { amountUsd, cause, donorName, donorEmail, message, redirectUrl } = body;
+      const amount = Math.max(1, Number(amountUsd) || 0);
+      if (amount < 1) {
+        return new Response(JSON.stringify({ error: 'Minimum donation is $1 USD.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const { data: donation, error: donErr } = await supabase
+        .from('financial_donations')
+        .insert({
+          donor_name: (donorName || '').trim() || 'Anonymous Supporter',
+          donor_email: (donorEmail || '').trim() || null,
+          cause: cause || 'general_welfare',
+          amount_usd: amount,
+          message: (message || '').trim() || null,
+          status: 'pending',
+        })
+        .select('*')
+        .single();
+
+      if (donErr || !donation) {
+        return new Response(JSON.stringify({ error: donErr?.message || 'Could not record donation.' }), {
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const token = await getPayPalAccessToken(baseUrl, clientId, clientSecret);
+      const separator = redirectUrl.includes('?') ? '&' : '?';
+      const baseRedirect = `${redirectUrl}${separator}donation_id=${donation.id}`;
+
+      const orderRes = await fetch(`${baseUrl}/v2/checkout/orders`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          intent: 'CAPTURE',
+          purchase_units: [
+            {
+              reference_id: donation.id,
+              description: `Life-Saver Financial Support (${cause || 'general_welfare'})`,
+              amount: { currency_code: 'USD', value: amount.toFixed(2) },
+            },
+          ],
+          application_context: {
+            brand_name: 'Life-Saver',
+            user_action: 'PAY_NOW',
+            return_url: `${baseRedirect}&paypal_status=success`,
+            cancel_url: `${baseRedirect}&paypal_status=cancelled`,
+          },
+        }),
+      });
+
+      const orderJson = await orderRes.json();
+      const approveLink = orderJson.links?.find((l: { rel: string; href: string }) => l.rel === 'approve')?.href;
+
+      if (!approveLink) {
+        return new Response(
+          JSON.stringify({ error: orderJson.message || 'Failed to create PayPal donation order.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(JSON.stringify({ link: approveLink, orderId: orderJson.id, donationId: donation.id }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (action === 'donate-verify') {
+      const { orderId, donationId } = body;
+      if (!orderId || !donationId) {
+        return new Response(JSON.stringify({ error: 'Missing orderId or donationId.' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const token = await getPayPalAccessToken(baseUrl, clientId, clientSecret);
+      const captureRes = await fetch(`${baseUrl}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      const captureJson = await captureRes.json();
+
+      if (captureJson.status !== 'COMPLETED') {
+        return new Response(
+          JSON.stringify({ verified: false, status: captureJson.status || 'FAILED' }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const captureId = captureJson.purchase_units?.[0]?.payments?.captures?.[0]?.id || orderId;
+      const now = new Date().toISOString();
+
+      await supabase
+        .from('financial_donations')
+        .update({
+          status: 'completed',
+          payment_reference: String(captureId),
+          completed_at: now,
+        })
+        .eq('id', donationId);
 
       return new Response(JSON.stringify({ verified: true, reference: captureId }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
