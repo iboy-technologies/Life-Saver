@@ -9,7 +9,15 @@ import { PatientDashboard } from './pages/PatientDashboard';
 import { HospitalDashboard } from './pages/HospitalDashboard';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { TeamPartnersPage } from './pages/TeamPartnersPage';
+import { FacilitationsPage } from './pages/FacilitationsPage';
 import type { UserRole } from './types/database';
+
+function ProtectedRoute({ children }: { children: React.ReactNode }) {
+  const { user, profile, loading } = useAuth();
+  if (loading) return <p className="text-sm text-slate-500">Loading...</p>;
+  if (!user || !profile) return <Navigate to="/auth" replace />;
+  return <>{children}</>;
+}
 
 function RoleRoute({ role, children }: { role: UserRole; children: React.ReactNode }) {
   const { user, profile, loading } = useAuth();
@@ -28,6 +36,14 @@ export default function App() {
             <Route path="/" element={<LandingPage />} />
             <Route path="/team-partners" element={<TeamPartnersPage />} />
             <Route path="/auth" element={<AuthPage />} />
+            <Route
+              path="/facilitations"
+              element={
+                <ProtectedRoute>
+                  <FacilitationsPage />
+                </ProtectedRoute>
+              }
+            />
             <Route
               path="/donor"
               element={

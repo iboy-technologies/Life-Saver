@@ -50,6 +50,7 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
   const [receiptUrl, setReceiptUrl] = useState('');
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [payingOnline, setPayingOnline] = useState(false);
+  const [donorOptedToPay, setDonorOptedToPay] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -641,7 +642,26 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          {role === 'donor' && record?.status !== 'funded' && record?.status !== 'settled' && (
+            <div className="space-y-2 text-xs text-slate-700">
+              <p>
+                This facilitation is covered by the <strong>Patient, Sponsor, or Hospital</strong>. You do not need to
+                pay unless you choose to contribute.
+              </p>
+              <label className="inline-flex items-center gap-2 font-medium text-teal-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={donorOptedToPay}
+                  onChange={(e) => setDonorOptedToPay(e.target.checked)}
+                />
+                I choose to cover / clear this facilitation myself
+              </label>
+            </div>
+          )}
+
+          {(role !== 'donor' || donorOptedToPay || record?.status === 'funded' || record?.status === 'settled') && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             <input
               value={paidByName}
               onChange={(e) => setPaidByName(e.target.value)}
@@ -755,6 +775,8 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
                 Submit Direct MoMo / Bank Clearance
               </button>
             </div>
+          )}
+            </>
           )}
         </div>
       )}
