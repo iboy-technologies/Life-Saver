@@ -8,3 +8,6 @@ create policy "Authenticated users can upload receipts to public-media"
   on storage.objects for insert
   to authenticated
   with check (bucket_id = 'public-media' and name like 'receipts/%');
+
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;

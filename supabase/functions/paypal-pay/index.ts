@@ -81,7 +81,7 @@ Deno.serve(async (req) => {
         .single();
 
       if (facErr || !fac) {
-        return new Response(JSON.stringify({ error: 'Facilitation record not found.' }), {
+        return new Response(JSON.stringify({ error: facErr?.message || 'Facilitation record not found.' }), {
           status: 404,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
