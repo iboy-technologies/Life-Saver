@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Calculator, CheckCircle2, CreditCard, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Calculator, CheckCircle2, CreditCard, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
   ORGAN_RECOVERY_DEFAULTS,
@@ -46,31 +46,37 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
   // Clearance / Payment state
   const [paymentMethod, setPaymentMethod] = useState('mobile_money_mtn');
   const [paidByName, setPaidByName] = useState('');
-  const [payerEmail, setPayerEmail] = useState('');
-  const [payerPhone, setPayerPhone] = useState('');
   const [paymentReference, setPaymentReference] = useState('');
+  const [receiptUrl, setReceiptUrl] = useState('');
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [payingOnline, setPayingOnline] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  // Verify Pesapal redirect callback if present in URL
+  // Verify PayPal redirect callback if present in URL
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const orderTrackingId = params.get('OrderTrackingId');
+    const orderId = params.get('token');
+    const ppStatus = params.get('paypal_status');
     const facId = params.get('facilitation_id');
-    if (orderTrackingId && facId && record?.id === facId && record.status !== 'funded') {
+    if (ppStatus === 'cancelled' && facId === record?.id) {
+      setMsg('PayPal checkout was cancelled.');
+      window.history.replaceState({}, '', window.location.pathname);
+      return;
+    }
+    if (orderId && ppStatus === 'success' && facId && record?.id === facId && record.status !== 'funded') {
       setPayingOnline(true);
       supabase.functions
-        .invoke('pesapal-pay', {
-          body: { action: 'verify', orderTrackingId, facilitationId: facId },
+        .invoke('paypal-pay', {
+          body: { action: 'verify', orderId, facilitationId: facId, payerName: paidByName.trim() || undefined },
         })
         .then(({ data, error }) => {
           setPayingOnline(false);
           if (error) {
-            setMsg(`Payment verification failed: ${error.message}`);
+            setMsg(`PayPal verification failed: ${error.message}`);
           } else if (data?.verified) {
-            setMsg(`Pesapal payment verified! Ref: ${data.reference}`);
+            setMsg(`PayPal payment verified! Ref: ${data.reference}`);
             onUpdated?.();
           } else {
             setMsg(`Payment status: ${data?.status || 'Pending'}`);
@@ -78,7 +84,7 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
           window.history.replaceState({}, '', window.location.pathname);
         });
     }
-  }, [record?.id, record?.status, onUpdated]);
+  }, [record?.id, record?.status, paidByName, onUpdated]);
 
   useEffect(() => {
     supabase
@@ -108,6 +114,7 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
           if (f.payment_method) setPaymentMethod(f.payment_method);
           if (f.paid_by_name) setPaidByName(f.paid_by_name);
           if (f.payment_reference) setPaymentReference(f.payment_reference);
+          if (f.receipt_url) setReceiptUrl(f.receipt_url);
         }
       });
   }, [match.id]);
@@ -161,6 +168,7 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
       payment_method: overrides.payment_method ?? record?.payment_method ?? null,
       payment_reference: overrides.payment_reference ?? record?.payment_reference ?? null,
       paid_by_name: overrides.paid_by_name ?? record?.paid_by_name ?? null,
+      receipt_url: overrides.receipt_url ?? record?.receipt_url ?? null,
       cleared_at: overrides.cleared_at ?? record?.cleared_at ?? null,
       total_amount: breakdown.totalAmount,
       status: nextStatus,
@@ -640,36 +648,65 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
               placeholder="Payer / Sponsor Full Name"
               className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
             />
-            <input
-              value={payerEmail}
-              onChange={(e) => setPayerEmail(e.target.value)}
-              placeholder="Payer Email (for Pesapal receipt)"
-              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
-            />
-            <input
-              value={payerPhone}
-              onChange={(e) => setPayerPhone(e.target.value)}
-              placeholder="Mobile Money Phone (e.g. +2567...)"
-              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
-            />
             <select
               value={paymentMethod}
               onChange={(e) => setPaymentMethod(e.target.value)}
               className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
             >
-              <option value="mobile_money_mtn">MTN Mobile Money (Offline Ref)</option>
-              <option value="mobile_money_airtel">Airtel Money (Offline Ref)</option>
-              <option value="mobile_money_mpesa">M-Pesa (Offline Ref)</option>
-              <option value="card_bank">Visa / Mastercard / Bank</option>
+              <option value="mobile_money_mtn">Direct MTN Mobile Money</option>
+              <option value="mobile_money_airtel">Direct Airtel Money</option>
+              <option value="mobile_money_mpesa">Direct M-Pesa</option>
+              <option value="bank_transfer">Bank Transfer</option>
               <option value="hospital_fund">Hospital Welfare Fund</option>
             </select>
             <input
               value={paymentReference}
               onChange={(e) => setPaymentReference(e.target.value)}
-              placeholder="Offline Transaction Ref (if not using Pesapal)"
-              className="sm:col-span-2 rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+              placeholder="MoMo / Bank Transaction ID (for direct payment)"
+              className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
             />
+            <label className="flex items-center gap-2 rounded-lg border border-dashed border-slate-300 px-2.5 py-2 bg-white cursor-pointer">
+              <Upload className="w-3.5 h-3.5 text-brand-700 shrink-0" />
+              <span className="truncate">
+                {uploadingReceipt
+                  ? 'Uploading receipt...'
+                  : receiptUrl
+                    ? 'Receipt attached'
+                    : 'Upload MoMo / Bank Receipt (optional)'}
+              </span>
+              <input
+                type="file"
+                accept="image/*,.pdf"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file || !record?.id) return;
+                  setUploadingReceipt(true);
+                  const ext = file.name.split('.').pop() || 'png';
+                  const path = `receipts/${record.id}-${Date.now()}.${ext}`;
+                  const { error: upErr } = await supabase.storage.from('public-media').upload(path, file);
+                  setUploadingReceipt(false);
+                  if (upErr) {
+                    setMsg(`Receipt upload failed: ${upErr.message}`);
+                    return;
+                  }
+                  const { data: pub } = supabase.storage.from('public-media').getPublicUrl(path);
+                  setReceiptUrl(pub.publicUrl);
+                }}
+              />
+            </label>
           </div>
+
+          {receiptUrl && (
+            <a
+              href={receiptUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-block text-xs font-medium text-teal-800 hover:underline"
+            >
+              View Uploaded Payment Receipt →
+            </a>
+          )}
 
           {record?.status !== 'funded' && record?.status !== 'settled' && (
             <div className="flex flex-wrap gap-2">
@@ -681,26 +718,23 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
                   setPayingOnline(true);
                   setMsg(null);
                   const redirectUrl = `${window.location.origin}${window.location.pathname}?facilitation_id=${record.id}`;
-                  const { data, error } = await supabase.functions.invoke('pesapal-pay', {
+                  const { data, error } = await supabase.functions.invoke('paypal-pay', {
                     body: {
                       action: 'initiate',
                       facilitationId: record.id,
-                      payerName: paidByName.trim() || 'Life-Saver Sponsor',
-                      payerEmail: payerEmail.trim() || 'sponsor@lifesaver.org',
-                      payerPhone: payerPhone.trim(),
                       redirectUrl,
                     },
                   });
                   setPayingOnline(false);
                   if (error || !data?.link) {
-                    setMsg(error?.message || data?.error || 'Could not start Pesapal checkout.');
+                    setMsg(error?.message || data?.error || 'Could not start PayPal checkout.');
                     return;
                   }
                   window.location.href = data.link;
                 }}
-                className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold hover:bg-amber-400 disabled:opacity-50"
+                className="px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-bold hover:bg-sky-700 disabled:opacity-50"
               >
-                {payingOnline ? 'Connecting Pesapal...' : 'Pay with Pesapal (MoMo / Visa / Mastercard)'}
+                {payingOnline ? 'Connecting PayPal...' : 'Pay with PayPal (PayPal / Visa / Mastercard)'}
               </button>
 
               <button
@@ -712,12 +746,13 @@ export function FacilitationPanel({ match, role, actorProfileId, onUpdated }: Fa
                     payment_method: paymentMethod,
                     paid_by_name: paidByName.trim(),
                     payment_reference: paymentReference.trim(),
+                    receipt_url: receiptUrl || null,
                     cleared_at: new Date().toISOString(),
                   })
                 }
                 className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 disabled:opacity-50"
               >
-                Record Offline Payment
+                Submit Direct MoMo / Bank Clearance
               </button>
             </div>
           )}

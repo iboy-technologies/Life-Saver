@@ -175,6 +175,7 @@ export interface DonorFacilitation {
   payment_method?: string | null;
   payment_reference?: string | null;
   paid_by_name?: string | null;
+  receipt_url?: string | null;
   cleared_at?: string | null;
   total_amount: number;
   status: FacilitationStatus;
