@@ -214,19 +214,28 @@ export function LandingPage() {
         <div className="pointer-events-none absolute -bottom-24 -left-16 w-64 h-64 rounded-full bg-emerald-300/15 blur-3xl" />
 
         <div className="relative max-w-2xl space-y-4">
-          <span className="inline-flex items-center gap-2 rounded-full bg-white/15 backdrop-blur px-3 py-1 text-xs font-medium">
+          <span
+            className="inline-flex items-center gap-2 rounded-full bg-white/15 backdrop-blur px-3 py-1 text-xs font-medium animate-pop-in"
+            style={{ animationDelay: '60ms' }}
+          >
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <Globe2 className="w-3.5 h-3.5" />
             Global Hospital-Verified Organ Network
           </span>
-          <h1 className="text-3xl md:text-5xl font-bold tracking-tight leading-tight">
+          <h1
+            className="text-3xl md:text-5xl font-bold tracking-tight leading-tight animate-pop-in"
+            style={{ animationDelay: '160ms' }}
+          >
             Connecting organ donors, patients, and verified hospitals.
           </h1>
-          <p className="text-teal-100 text-sm md:text-base leading-relaxed">
+          <p
+            className="text-teal-100 text-sm md:text-base leading-relaxed animate-pop-in"
+            style={{ animationDelay: '260ms' }}
+          >
             Life-Saver streamlines organ donor pledges, patient waitlists, and hospital compatibility matching across
             participating countries—with mandatory hospital verification to keep every match safe and accountable.
           </p>
-          <div className="flex flex-wrap gap-3 pt-2">
+          <div className="flex flex-wrap gap-3 pt-2 animate-pop-in" style={{ animationDelay: '360ms' }}>
             {user && profile ? (
               <Link
                 to={`/${profile.role}`}
@@ -250,6 +259,14 @@ export function LandingPage() {
                 </Link>
               </>
             )}
+            <button
+              type="button"
+              onClick={() => document.getElementById('donate-section')?.scrollIntoView({ behavior: 'smooth' })}
+              className="inline-flex items-center gap-1.5 px-5 py-3 rounded-xl bg-amber-400 text-slate-950 font-semibold text-sm hover:bg-amber-300 hover:scale-[1.02] active:scale-[0.98] transition"
+            >
+              <HeartHandshake className="w-4 h-4" />
+              Support Financially
+            </button>
             <Link
               to="/team-partners"
               className="inline-flex items-center gap-1.5 px-5 py-3 rounded-xl bg-white/10 border border-white/25 text-white font-semibold text-sm hover:bg-white/20 transition"
@@ -423,7 +440,7 @@ export function LandingPage() {
         )}
       </section>
 
-      <section className="rounded-3xl bg-white border border-slate-200 p-6 md:p-8 space-y-5">
+      <section id="donate-section" className="scroll-mt-20 rounded-3xl bg-white border border-slate-200 p-6 md:p-8 space-y-5">
         <div className="space-y-1.5 max-w-2xl">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 text-brand-800 px-3 py-1 text-xs font-semibold">
             <HeartHandshake className="w-3.5 h-3.5" />
